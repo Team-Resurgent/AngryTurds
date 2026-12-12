@@ -143,7 +143,8 @@ jobs:
       run: |
         $cook = (Get-ChildItem ..\..\build-host -Recurse -Filter cook.exe | Select-Object -First 1).FullName.Replace('\', '/')
         $media = (Resolve-Path ..\..\media).Path.Replace('\', '/')
-        cmake --preset xboxog-release "-DNX_COOK=$cook" "-DNX_MEDIA=$media"
+        $icon = (Resolve-Path ..\..\game\icon.png).Path.Replace('\', '/')
+        cmake --preset xboxog-release "-DNX_COOK=$cook" "-DNX_MEDIA=$media" "-DNX_TITLE_NAME=Angry Turds" "-DNX_TITLE_ICON=$icon"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         cmake --build --preset xboxog-release --target showcase_iso
 

@@ -313,7 +313,7 @@ namespace Art
             }
             // Cross eyebrows, crosser when yelling.
             float tilt = 0.25f + 0.25f * clamp(mood, 0, 1.4f);
-            c.line(e.x - float(side) * s * 1.1f, e.y - s * (1.15f + tilt), e.x + float(side) * s * 0.9f, e.y - s * (1.15f - tilt), r * 0.14f, Ink);
+            c.line(e.x - float(side) * s * 1.1f, e.y - s * (1.15f - tilt), e.x + float(side) * s * 0.9f, e.y - s * (1.15f + tilt), r * 0.14f, Ink);
         }
         Vec2 m = at + Vec2(0, r * 0.42f);
         if (mood > 1)
