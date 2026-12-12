@@ -2,8 +2,12 @@
 // arcade panels and a vignette. Everything has a thick dark outline and a highlight from the top left: one light, one ink.
 
 #include "shared:letters.as"
+#include "shared:cast.as"
 
-enum Kind { BigBrown, Nuggets, Nugget }
+// Every turd, in the order they are met. Kernel, Drop and Pellet are the pieces Corny, Runny Ronnie and the Rabbit
+// Droppings break into.
+enum Kind { BigBrown, Nuggets, Nugget, Skidmark, BeanBomb, Sticky, Floater, Corny, Kernel, MegaDump, Runny, Drop, Rabbit,
+            Pellet, Boomerang, Golden }
 
 namespace Art
 {
@@ -257,6 +261,11 @@ namespace Art
             c.circle(0, 0, r, body);
             c.circle(-r * 0.3f, -r * 0.35f, r * 0.25f, light);
             face(c, Vec2(0, 0), r, mood, look, rotation, time);
+            c.pop();
+            return;
+        }
+        if (kind != BigBrown && Cast::turd(c, r, kind, mood, look, rotation, time))
+        {
             c.pop();
             return;
         }

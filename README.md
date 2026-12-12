@@ -25,25 +25,29 @@ their forts of bog roll, cardboard and shelves. Every turd is a soft body that s
 hits. The game has an arcade title screen with attract mode, combos, a score that counts up, golden nuggets and your
 Bristol Score. It runs on [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) and uses its 2D soft bodies,
 physics, particles and sound. Every sound (farts, splats, the twang, "Ewww!", the flush, the tune) is made by the script
-as the game starts. The game and all its art are original.
+as the game starts, and the music is twelve original XM tracks, one for each world plus the map, the bosses and the
+ending. The game and all its art are original.
 
 **Download:** the [latest build](https://github.com/Team-Resurgent/AngryTurds/releases/latest) has versions for Windows, Linux, macOS, Android, the web, Xbox One and Series, and the original Xbox, with how to run each. On Windows, unzip and run `nexgen.exe`.
 
-**So far:** the first four levels of World 1 (First Movement, Roll Call, Tissue Issue, Nuggets of Wisdom), with Big
-Brown and the Nuggets, who split in three. [DESIGN.md](DESIGN.md) has the whole game: the turds, the enemies, the
-materials, scoring and what keeps players coming back. [LEVELS.md](LEVELS.md) has six worlds of 15 levels, the bosses
-and the bonus levels.
+**The game:** six worlds (the Bathroom, the Festival, the Woods, the Sewer, Space and the Palace), each with 15 levels,
+a boss and a golden bonus level: 102 levels in all. There are eleven turds with their own tricks, the whole Cleaning
+Squad, seventeen materials, a world map that keeps your stars and golden turds, and an ending.
+[DESIGN.md](DESIGN.md) has the design and [LEVELS.md](LEVELS.md) the levels.
 
 ## Playing
 
-- **Mouse or touch:** drag the turd back in the pants and let go. Click in flight for the Nuggets to split.
-- **Keys or pad:** move to pull back, Accept to let rip and to split. R or Alternate starts the level again.
+- **Mouse or touch:** drag the turd back in the pants and let go. Click in flight for its trick.
+- **Controller:** push the stick to pull back, A (or the right trigger) to let rip, A in flight for the trick. X or the
+  left trigger starts the level again, B goes back to the map.
+- **Keys:** the arrows pull back, Space to let rip and for the trick, R to start again, Escape for the map.
 - Knock out several of the Squad with one turd for a combo: a **double**, **triple** or **mega flush**.
 
 ## Running it from a clone
 
-The scripts are in `media/angryturds`: `title` is the title screen, `main` the game, and `shared` the art, lettering
-and sounds they share. Run it with an unpacked Nexgen release or an engine build of the version in `NEXGEN_VERSION`:
+The scripts are in `media/angryturds`: `title` is the title screen, `map` the world map, `main` the game, `ending` the
+ending, and `shared` the art, lettering, sounds, music and levels they share. The levels are written by
+`tools/make_levels.py` and the music by `tools/make_music.py`; `tools/check_levels.py` plays every level headless. Run it with an unpacked Nexgen release or an engine build of the version in `NEXGEN_VERSION`:
 
     py -3 tools/run.py --nexgen <folder with nexgen.exe and media/engine> -- --dev
 

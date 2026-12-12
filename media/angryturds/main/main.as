@@ -6,13 +6,19 @@
 
 #include "shared:noises.as"
 #include "shared:art.as"
+#include "shared:flies.as"
+#include "shared:stuff.as"
+#include "shared:props.as"
+#include "shared:tricks.as"
+#include "shared:squad.as"
+#include "shared:progress.as"
+#include "shared:backdrops.as"
 
 const float Ground = 640;
 const float Gravity = 1000;
 const float MostPull = 120;
 const float Power = 11.5f;
 
-enum Stuff { Roll, Card, Shelf }
 enum Mode { Hopping, Ready, Flying, Won, Lost }
 
 class Turd
@@ -33,6 +39,14 @@ class Turd
     float skid = 0;
     bool soft = false;         // a skin that squashes, drawn over its points
     int left1 = 0, right1 = 0, left2 = 0, right2 = 0;   // the points where its tiers meet, on each side
+    float floatTime = 0;       // the Floater, bobbing up
+    float turning = 0, turnWay = 0;   // the Boomerang, curving back
+    float dashing = 0, skidTrail = 0; // Skidmark's dash
+    bool stuck = false;        // Sticky Ricky, stuck to something
+    float stuckFor = 0;
+    int pierce = 0;            // Corny's kernels: how many more they go through
+    bool heavy = false;        // the Mega Dump, after its trick
+    bool thrownBack = false;   // caught by a Glove and thrown back
 }
 
 // A splat: a blob of poop with droplets round it, stuck to something (or to the wall behind, if `on` is null), and
@@ -68,16 +82,41 @@ class Block
     float w, h;
     float health, most;
     float shade;
+    bool fixed = false;        // stays where it is: shelves, walls, ledges, platforms
+    bool round = false;
+    bool golden = false;       // turned to gold by the Golden Turd
+    bool thrown = false;       // a bath bomb Lord Flushington threw
+    float slick = 0;           // seconds Skidmark's trail keeps it slippery
+    Vec2 home;
+    int look = 0;              // which kind of fixed piece: 0 a shelf, 1 a wall, 2 a ramp, 3 a grate, 4 a ledge, 5 a seesaw
 }
 
 class Enemy
 {
     Entity@ body;
+    Foe foe = Scrubbie;
     float radius = 22;
     float health = 1, most = 1;
     float hurt = 0;            // flashes when hit
     float blink;
     float look = 0;
+    bool boss = false;
+    bool armour = false;       // Sir Wipes-a-Lot, still in his rolls
+    int catches = 0;           // a Glove: turds it has still to throw back
+    float open = 0;            // a Glove's fingers, the croc's jaws
+    float cloud = 0, cloudBack = 0;   // Madame Potpourri's cloud
+    float full = 0;            // the croc's mouth
+    float timer = 0, shown = 0;
+    int phase = 0;
+    bool flushing = false, escaped = false;
+    Block@ valve;              // Captain Cistern's float valve
+    float valveWas = 0;
+    Zone@ zone;                // a Hand Dryer's blast
+    bool on = true;
+    float wet = 0;             // seconds under water
+    bool spilt = false;
+    bool byBlock = false;      // the last hit was by something falling on it
+    Vec2 home;
 }
 
 class Bit                      // a scrap of what broke, falling
@@ -97,7 +136,7 @@ class Popup
     float size;
 }
 
-class AngryTurds : Screen
+class AngryTurds : Screen, Props, Tricks, Squad
 {
     Font@ small = Assets::font("engine:freesans.sfn", 22);
     Font@ font = Assets::font("engine:freesans.sfn", 34);
@@ -113,9 +152,19 @@ class AngryTurds : Screen
     bool record = false;       // a new best this level
     float opened = 0;          // the iris opening on the level, 0 to 1
     float flash = 0;           // a white flash on a combo or a win
+    Swarm swarm;               // flies, to whatever has landed
 
-    array<string> names = { "First Movement", "Roll Call", "Tissue Issue", "Nuggets of Wisdom" };
-    uint level = 0;
+    int world = 1;             // 1 to 6
+    int level = 0;             // 0 to 14, the boss 15, the bonus 16
+    string levelName;
+    Json@ levels;              // this world's levels, from its file
+    array<Vec2> slicks;        // where Skidmark has dashed this frame
+    Vec2 goldenAt;             // the hidden Golden Turd, if there is one
+    bool goldenHere = false, goldenFound = false;
+    float goldenTime = 0;
+    Voice music;
+    string playing;
+    bool oneWorld = false;     // -- level w l: only that level, for checks
     array<Turd@> turds;        // flying and resting
     array<Kind> queue;         // still to come
     array<Block@> blocks;
@@ -150,16 +199,26 @@ class AngryTurds : Screen
         Scene::load("asset:scene.json");
         Input::wantsPointer = true;
         array<string>@ given = System::arguments;
+        int startWorld = Progress::chosenWorld(), startLevel = Progress::chosenLevel();
         for (uint i = 0; i < given.length(); i++)
+        {
             autoplay = autoplay || given[i] == "autoplay";
+            // -- level 3 7: World 3's eighth level (levels from 1; 16 the boss, 17 the bonus).
+            if (given[i] == "level" && i + 2 < given.length())
+            {
+                startWorld = parseInt(given[i + 1]);
+                startLevel = parseInt(given[i + 2]) - 1;
+                oneWorld = true;
+            }
+            if (given[i] == "tour") oneWorld = false;
+        }
         // Silent until each is made: making them all at once is too much for one frame.
         Samples@ quiet = Samples(64);
         for (int i = 0; i < 7; i++) farts.insertLast(quiet);
         for (int i = 0; i < 3; i++) { splats.insertLast(quiet); ewws.insertLast(quiet); }
         @twang = @creak = @rollThud = @cardThud = @flushing = @win = @lose = @pop = @combo = @tick = @slam = quiet;
         start(Coroutine(this.makeSounds));
-        best = parseInt(Save::get("best0", "0"));
-        begin(0);
+        load(startWorld, startLevel);
     }
 
     void makeSounds()
@@ -184,7 +243,8 @@ class AngryTurds : Screen
         array<float> up = { 523, 659, 784, 1047, 1319 }, click = { 1800 }, thump = { 120, 90 };
         @combo = Noises::tune(up, 0.05f, 0.2f, 0.25f); nextUpdate();
         @tick = Noises::tune(click, 0.02f, 0.02f, 0.5f); nextUpdate();
-        @slam = Noises::tune(thump, 0.04f, 0.12f, 0.5f);
+        @slam = Noises::tune(thump, 0.04f, 0.12f, 0.5f); nextUpdate();
+        @swarm.hum = Noises::buzz();
     }
 
     // ---------------------------------------------------------------- building a level
@@ -208,12 +268,80 @@ class AngryTurds : Screen
         trail.resize(0);
         lastTrail.resize(0);
         Scene::clearParticles();
+        swarm.clearAll();
     }
 
-    void begin(uint n)
+    void begin(int n)
+    {
+        load(world, n);
+    }
+
+    // The music for a world, or the boss's; changed only when it is another tune.
+    void tune(const string &in name)
+    {
+        if (playing == name) return;
+        playing = name;
+        music.stop(0.6f);
+        Sound@ s = Assets::sound("shared:music/" + name + ".xm");
+        if (s !is null) music = s.playMusic(1.0f, 0.8f);
+    }
+
+    Kind kindNamed(const string &in name)
+    {
+        if (name == "nuggets") return Nuggets;
+        if (name == "skidmark") return Skidmark;
+        if (name == "beanbomb") return BeanBomb;
+        if (name == "sticky") return Sticky;
+        if (name == "floater") return Floater;
+        if (name == "corny") return Corny;
+        if (name == "megadump") return MegaDump;
+        if (name == "runny") return Runny;
+        if (name == "rabbit") return Rabbit;
+        if (name == "boomerang") return Boomerang;
+        if (name == "golden") return Golden;
+        return BigBrown;
+    }
+
+    Stuff stuffNamed(const string &in name)
+    {
+        if (name == "card") return Card;
+        if (name == "shelf") return Shelf;
+        if (name == "soap") return Soap;
+        if (name == "glass") return Glass;
+        if (name == "porcelain") return Porcelain;
+        if (name == "sponge") return Sponge;
+        if (name == "plastic") return Plastic;
+        if (name == "duck") return Duck;
+        if (name == "bomb") return Bomb;
+        if (name == "wood") return Wood;
+        if (name == "gold") return Gold;
+        if (name == "marble") return Marble;
+        if (name == "metal") return Metal;
+        if (name == "rock") return Rock;
+        if (name == "cloth") return Cloth;
+        if (name == "lantern") return Lantern;
+        return Roll;
+    }
+
+    // A world's levels, read once from its file.
+    Json@ worldFile(int w)
+    {
+        Json j;
+        string error;
+        if (!j.parse(Assets::read("shared:levels/world" + w + ".json"), error)) print("[error] world" + w + ".json: " + error);
+        return j;
+    }
+
+    void load(int w, int n)
     {
         clear();
-        level = n % names.length();
+        clearProps();
+        if (levels is null || world != w) @levels = worldFile(w);
+        world = w;
+        level = n;
+        Json@ l = levels["levels"][uint(n)];
+        if (l.isNull) { print("[error] no level " + Progress::label(w, n)); @l = levels["levels"][0]; }
+        levelName = l["name"].text("?");
         score = 0;
         nuggets = 0;
         levelTime = 0;
@@ -221,83 +349,258 @@ class AngryTurds : Screen
         record = false;
         koShot = 0;
         bonusLeft = 0;
-        best = parseInt(Save::get("best" + level, "0"));
+        opened = 0;
+        best = Progress::best(world, level);
+        Scene::timeScale = 1;
         @floorBody = Scene::spawn(Vec2(1500, Ground + 200));
-        floorBody.box(8000, 400);
+        floorBody.box(12000, 400);
         floorBody.wall = true;
         floorBody.friction = 0.9f;
-
-        if (level == 0)
+        right = float(l["right"].number(1500));
+        gravityScale = float(l["gravity"].number(1));
+        flipEvery = float(l["flip"].number(0));
+        gravityOnAt = float(l["gravityOn"].number(-1));
+        if (gravityOnAt >= 0) gravityScale = 0;
+        darkness = float(l["dark"].number(0));
+        ratEvery = float(l["rats"].number(0));
+        if (l.has("bear")) bearX = float(l["bear"].number());
+        if (l.has("wind")) wind = Vec2(float(l["wind"][0].number()), float(l["wind"][1].number()));
+        applyGravity();
+        Json@ given = l["turds"];
+        for (uint i = 0; i < given.count; i++) queue.insertLast(kindNamed(given[i].text()));
+        Json@ pieces = l["pieces"];
+        for (uint i = 0; i < pieces.count; i++) piece(pieces[i]);
+        goldenHere = l.has("golden");
+        goldenFound = goldenHere && Progress::foundGolden(world, level);
+        if (goldenHere) goldenAt = Vec2(float(l["golden"][0].number()), Ground - float(l["golden"][1].number()) - 16);
+        if (l.has("rise"))
         {
-            three(BigBrown, BigBrown, BigBrown);
-            roll(1100, 0); roll(1160, 0); roll(1220, 0);
-            plank(1160, 56, 190);
-            roll(1130, 70); roll(1190, 70);
-            plank(1160, 126, 130);
-            enemy(1160, 140);
-            enemy(1320, 0);
-            right = 1450;
+            waterRise = float(l["rise"][0].number());
+            waterTop = Ground - float(l["rise"][1].number());
+            if (waterY > 1e8f) { waterY = Ground + 30; waterX0 = -1e9f; waterX1 = 1e9f; }
         }
-        else if (level == 1)
+        // Gravity off: the fort floats where it is until it is hit.
+        if (gravityScale < 0.01f)
         {
-            three(BigBrown, BigBrown, BigBrown);
-            for (int i = 0; i < 4; i++) { roll(1150, i * 56); roll(1300, i * 56); }
-            plank(1225, 224, 210);
-            enemy(1225, 238);
-            enemy(1225, 0);
-            roll(1400, 0);
-            enemy(1460, 0);
-            right = 1600;
-        }
-        else if (level == 2)
-        {
-            three(BigBrown, BigBrown, BigBrown);
-            float floorAt = 0;
-            for (int f = 0; f < 3; f++)
-            {
-                post(1110, floorAt); post(1270, floorAt);
-                enemy(1190, floorAt);
-                plank(1190, floorAt + 110, 190);
-                floorAt += 124;
-            }
-            roll(1190, floorAt);
-            post(1390, 0);
-            plank(1430, 110, 110);
-            enemy(1430, 0);
-            right = 1580;
-        }
-        else
-        {
-            three(Nuggets, Nuggets, BigBrown);
-            shelf(1150, 250, 170);
-            shelf(1380, 360, 170);
-            shelf(1560, 190, 150);
-            enemy(1120, 266); roll(1190, 266);
-            enemy(1410, 376); roll(1340, 376);
-            enemy(1560, 206);
-            roll(1260, 0); roll(1260, 56);
-            enemy(1320, 0);
-            enemy(1500, 0);
-            right = 1700;
+            for (uint i = 0; i < blocks.length(); i++) if (!blocks[i].fixed) blocks[i].body.gravity = 0;
+            for (uint i = 0; i < enemies.length(); i++) if (enemies[i].body.mass > 0) enemies[i].body.gravity = 0;
         }
         // Enough for every enemy, every block and two thirds of the turds left over.
-        mostScore = int(enemies.length()) * 5000 + int(blocks.length()) * 400 + int(queue.length() - 1) * 10000;
+        int loose = 0;
+        for (uint i = 0; i < blocks.length(); i++) if (!blocks[i].fixed) loose++;
+        mostScore = foesLeft() * 5000 + loose * 350 + int(queue.length() - 1) * 10000;
+        if (mostScore < 10000) mostScore = 10000;
         float left = 60;
         zoom = fitZoom = 1280.0f / (right - left);
         cam = fitCam = Vec2((left + right) * 0.5f, Ground + 70 - 360 / zoom);
+        tune(level == Progress::Boss ? "boss" : (world == 1 ? "bathroom" : world == 2 ? "festival" : world == 3 ? "woods" : world == 4 ? "sewer" : world == 5 ? "space" : "royal"));
+        Progress::choose(world, level);
+        print("level " + Progress::label(world, level) + " " + levelName + ": " + enemies.length() + " enemies, " + blocks.length() + " blocks, " + queue.length() + " turds");
         hop();
     }
 
-    void three(Kind a, Kind b, Kind k)
+    // The Squad still to beat: a Hand Dryer can't be, and doesn't count.
+    int foesLeft()
     {
-        queue.resize(0);
-        queue.insertLast(a);
-        queue.insertLast(b);
-        queue.insertLast(k);
+        int n = 0;
+        for (uint i = 0; i < enemies.length(); i++) if (enemies[i].foe != Dryer) n++;
+        return n;
     }
 
-    // A place given from the floor up: x is the middle, y how high its bottom is.
-    Block@ block(float x, float y, float w, float h, Stuff stuff, float health)
+    float num(Json@ p, uint i, float otherwise = 0) { return float(p[i].number(otherwise)); }
+
+    // One piece of a level: its kind, where across, how high its bottom is above the floor, and what else it needs.
+    void piece(Json@ p)
+    {
+        string kind = p[0].text();
+        float x = num(p, 1), y = num(p, 2);
+        if (isFoe(kind)) { enemyOf(foeNamed(kind), x, y); return; }
+        if (kind == "roll") block(x, y, 44, 56, Roll, true);
+        else if (kind == "plank") block(x, y, num(p, 3, 190), 14, Card, true);
+        else if (kind == "post") block(x, y, 14, num(p, 3, 110), Card, true);
+        else if (kind == "box") block(x, y, num(p, 3, 60), num(p, 4, 50), Card, true);
+        else if (kind == "block") { Block@ b = block(x, y, num(p, 3), num(p, 4), stuffNamed(p[5].text()), true); if (p.count > 6) b.body.rotation = num(p, 6); }
+        else if (kind == "soap") block(x, y, 52, 24, Soap, true);
+        else if (kind == "glass") block(x, y, num(p, 3, 60), num(p, 4, 60), Glass, true);
+        else if (kind == "pane") block(x, y, 10, num(p, 3, 110), Glass, true);
+        else if (kind == "bottle") block(x, y, 26, 56, Plastic, true);
+        else if (kind == "sponge") block(x, y, num(p, 3, 50), num(p, 4, 40), Sponge, true);
+        else if (kind == "porcelain") block(x, y, num(p, 3, 60), num(p, 4, 60), Porcelain, true);
+        else if (kind == "marble") block(x, y, num(p, 3, 30), num(p, 4, 120), Marble, true);
+        else if (kind == "gold") block(x, y, num(p, 3, 60), num(p, 4, 30), Gold, true);
+        else if (kind == "metal") block(x, y, num(p, 3, 60), num(p, 4, 20), Metal, true);
+        else if (kind == "log") block(x, y, num(p, 3, 150), 28, Wood, true);
+        else if (kind == "cloth") block(x, y, num(p, 3, 120), num(p, 4, 80), Cloth, true);
+        else if (kind == "duck") ball(x, y, 17, Duck);
+        else if (kind == "bomb") ball(x, y, 15, Bomb);
+        else if (kind == "rock") ball(x, y, num(p, 3, 22), Rock);
+        else if (kind == "wheel") ball(x, y, num(p, 3, 26), Wood);
+        else if (kind == "shelf") fixedBlock(x, y, num(p, 3, 170), 16, Shelf, 0);
+        else if (kind == "wall") { Block@ b = fixedBlock(x, y, num(p, 3, 30), num(p, 4, 200), p.count > 5 ? stuffNamed(p[5].text()) : Shelf, 1); if (p.count > 6) b.body.rotation = num(p, 6); }
+        else if (kind == "ramp") { Block@ b = fixedBlock(x, y, num(p, 3, 200), 16, Shelf, 2); b.body.rotation = num(p, 4, -20); }
+        else if (kind == "grate")
+        {
+            Block@ b = fixedBlock(x, y, num(p, 3, 160), 12, Metal, 3);
+            b.body.box(b.w, b.h, 1);
+        }
+        else if (kind == "lantern")
+        {
+            Block@ b = block(x, y, 22, 32, Lantern, true);
+            Light light;
+            @light.on = b;
+            light.start = b.body.position;
+            light.at = light.start;
+            light.radius = num(p, 3, 260);
+            light.color = Color(1, 0.8f, 0.45f);
+            lights.insertLast(light);
+        }
+        else if (kind == "light")
+        {
+            Light light;
+            light.at = Vec2(x, Ground - y);
+            light.radius = num(p, 3, 300);
+            light.color = p.count > 4 ? p[4].color(White) : Color(1, 0.75f, 0.4f);
+            lights.insertLast(light);
+        }
+        else if (kind == "mud")
+        {
+            Zone z;
+            z.kind = ZoneMud;
+            z.x0 = x; z.x1 = y; z.y0 = Ground - 60; z.y1 = Ground + 20;
+            zones.insertLast(z);
+        }
+        else if (kind == "water")
+        {
+            // The surface, how high above the floor, and from where to where across.
+            waterY = Ground - num(p, 1);
+            waterX0 = num(p, 2, -1e9f);
+            waterX1 = num(p, 3, 1e9f);
+        }
+        else if (kind == "current" || kind == "vent")
+        {
+            Zone z;
+            z.kind = kind == "current" ? ZoneCurrent : ZoneVent;
+            z.x0 = x; z.x1 = y; z.y0 = Ground - num(p, 4); z.y1 = Ground - num(p, 3);
+            z.push = Vec2(num(p, 5), num(p, 6));
+            if (p.count > 8)
+            {
+                @z.toggle = fixedBlock(num(p, 7), num(p, 8), 30, 30, Metal, 6);
+                z.toggle.health = z.toggle.most = 1000;
+            }
+            zones.insertLast(z);
+        }
+        else if (kind == "dryer")
+        {
+            // A Hand Dryer on the wall, and the blast down and across from it; a switch turns it off.
+            Enemy@ e = enemyOf(Dryer, x, y);
+            Zone z;
+            z.kind = ZoneVent;
+            z.x0 = x - 60; z.x1 = x + num(p, 3, 60); z.y0 = Ground - y; z.y1 = Ground;
+            z.push = Vec2(num(p, 4, 0), num(p, 5, 2600));
+            if (p.count > 7)
+            {
+                @z.toggle = fixedBlock(num(p, 6), num(p, 7), 30, 30, Metal, 6);
+                z.toggle.health = z.toggle.most = 1000;
+            }
+            zones.insertLast(z);
+            @e.zone = z;
+        }
+        else if (kind == "wind") wind = Vec2(x, y);
+        else if (kind == "hang")
+        {
+            // Something hanging from a rope: an anchor on the ceiling, how long, and what.
+            float len = num(p, 3, 150);
+            string what = p[4].text();
+            Hang h;
+            h.anchor = Vec2(x, Ground - y);
+            Entity@ thing;
+            if (isFoe(what))
+            {
+                Enemy@ e = enemyOf(foeNamed(what), x, y - len - 40);
+                @thing = e.body;
+            }
+            else
+            {
+                Block@ b = what == "bomb" || what == "duck" || what == "rock" ? ball(x, y - len - 30, what == "rock" ? 26.0f : 16.0f, stuffNamed(what))
+                                                                            : block(x, y - len - num(p, 6, 30), num(p, 5, 60), num(p, 6, 30), stuffNamed(what), true);
+                @thing = b.body;
+            }
+            Scene::rope(thing, null, thing.position, h.anchor, len);
+            @h.thing = thing;
+            hangs.insertLast(h);
+        }
+        else if (kind == "hinge")
+        {
+            // A board that turns on a pin: a door, a curtain, a gate, a painting.
+            Block@ b = block(x, y, num(p, 3), num(p, 4), stuffNamed(p[5].text()), true);
+            Vec2 pin(num(p, 6, x), Ground - num(p, 7, y + num(p, 4)));
+            Scene::hinge(b.body, null, pin, num(p, 8, 0), num(p, 9, 0), num(p, 10, 0), num(p, 10, 0) != 0 ? 4000.0f : 0.0f);
+        }
+        else if (kind == "seesaw")
+        {
+            Block@ b = block(x, y + 40, num(p, 3, 260), 14, Wood, true);
+            b.most = b.health = 1e9f;
+            Block@ stand = fixedBlock(x, y, 24, 40, Metal, 4);
+            Scene::hinge(b.body, null, Vec2(x, Ground - y - 47));
+        }
+        else if (kind == "mover")
+        {
+            Block@ b = fixedBlock(x, y, num(p, 3, 160), num(p, 4, 16), Shelf, 5);
+            Mover m;
+            @m.block = b;
+            m.base = b.body.position;
+            m.travel = Vec2(num(p, 5), -num(p, 6));
+            m.period = num(p, 7, 4);
+            m.phase = 0;
+            movers.insertLast(m);
+        }
+        else if (kind == "pipe")
+        {
+            Pipe pipe;
+            pipe.inAt = Vec2(x, Ground - y);
+            pipe.outAt = Vec2(num(p, 3), Ground - num(p, 4));
+            pipe.outVelocity = Vec2(num(p, 5), num(p, 6));
+            pipes.insertLast(pipe);
+        }
+        else if (kind == "planet" || kind == "hole")
+        {
+            Pull pull;
+            pull.at = Vec2(x, Ground - y);
+            pull.size = num(p, 3, 60);
+            pull.strength = num(p, 4, 1400);
+            pull.radius = num(p, 5, 420);
+            pull.eats = kind == "hole";
+            pulls.insertLast(pull);
+            if (!pull.eats)
+            {
+                Block@ b = fixedBlock(x, y - pull.size, pull.size * 2, pull.size * 2, Rock, 7);
+                b.body.circle(pull.size);
+                b.round = true;
+            }
+        }
+        else if (kind == "airlock")
+        {
+            @airlockButton = fixedBlock(x, y, 34, 34, Metal, 6);
+            airlockButton.health = airlockButton.most = 1000;
+        }
+        else if (kind == "valve")
+        {
+            // Captain Cistern's float valve: a ball on a rope from his tank; three good hits overflow him.
+            Block@ b = ball(x, y, 20, Metal);
+            b.health = b.most = 1e9f;
+            Hang h;
+            h.anchor = Vec2(x, Ground - y - num(p, 3, 140));
+            Scene::rope(b.body, null, b.body.position, h.anchor, num(p, 3, 140));
+            @h.thing = b.body;
+            hangs.insertLast(h);
+            for (uint i = 0; i < enemies.length(); i++)
+                if (enemies[i].foe == Cistern) { @enemies[i].valve = b; enemies[i].valveWas = b.health; }
+        }
+        else print("[error] no such piece: " + kind);
+    }
+
+    // A block of some stuff, its bottom so high above the floor, its middle at x.
+    Block@ block(float x, float y, float w, float h, Stuff stuff, bool loose)
     {
         Block b;
         @b.body = Scene::spawn(Vec2(x, Ground - y - h * 0.5f));
@@ -305,37 +608,46 @@ class AngryTurds : Screen
         b.w = w;
         b.h = h;
         b.stuff = stuff;
-        b.health = b.most = health;
         b.shade = random(-0.04f, 0.04f);
-        if (stuff == Shelf)
-            b.body.wall = true;
-        else
+        b.home = b.body.position;
+        float tough = Stuffs::toughness(stuff);
+        b.health = b.most = tough < 0 ? 1e9f : tough * clamp(sqrt(w * h / 2464.0f), 0.6f, 2.5f);
+        b.body.friction = Stuffs::friction(stuff);
+        b.body.bounce = Stuffs::bounce(stuff);
+        if (loose)
         {
             b.body.gravity = 1;
-            b.body.mass = stuff == Roll ? 1.2f : 0.8f;
-            b.body.friction = 0.8f;
+            b.body.mass = max(0.12f, Stuffs::density(stuff) * w * h / 1000);
+        }
+        else
+        {
+            b.fixed = true;
+            b.body.wall = true;
+            b.health = b.most = 1e9f;
         }
         blocks.insertLast(b);
         return b;
     }
 
-    void roll(float x, float y) { block(x, y, 44, 56, Roll, 700); }
-    void plank(float x, float y, float w) { block(x, y, w, 14, Card, 450); }
-    void post(float x, float y) { block(x, y, 14, 110, Card, 450); }
-    void shelf(float x, float y, float w) { block(x, y, w, 16, Shelf, 1e9f); }
-
-    void enemy(float x, float y)
+    Block@ fixedBlock(float x, float y, float w, float h, Stuff stuff, int look)
     {
-        Enemy e;
-        @e.body = Scene::spawn(Vec2(x, Ground - y - e.radius));
-        e.body.circle(e.radius);
-        e.body.gravity = 1;
-        e.body.mass = 0.9f;
-        e.body.friction = 0.8f;
-        e.health = e.most = 380;
-        e.blink = random(1, 4);
-        enemies.insertLast(e);
+        Block@ b = block(x, y, w, h, stuff, false);
+        b.look = look;
+        return b;
     }
+
+    // A round one: a duck, a bath bomb, a rock, a wheel.
+    Block@ ball(float x, float y, float r, Stuff stuff)
+    {
+        Block@ b = block(x, y, r * 2, r * 2, stuff, true);
+        b.body.circle(r);
+        b.round = true;
+        b.body.mass = max(0.12f, Stuffs::density(stuff) * 3.14159f * r * r / 1000);
+        return b;
+    }
+
+    void roll(float x, float y) { block(x, y, 44, 56, Roll, true); }
+    void plank(float x, float y, float w) { block(x, y, w, 14, Card, true); }
 
     // ---------------------------------------------------------------- the sling
 
@@ -352,15 +664,13 @@ class AngryTurds : Screen
         dragging = false;
     }
 
-    float radiusOf(Kind k) { return k == Nugget ? 12 : 22; }
-
     // How hard a hit by a turd counts: a soft one spreads its blow over a few frames as it squashes, so each of them
     // says less than a rigid one would.
     // Less what holds up its weight in a frame, so one lying still isn't hitting.
     float felt(Turd@ t, float impulse)
     {
         if (!t.soft) return impulse;
-        float weight = (t.kind == Nugget ? 1.0f : 3.0f) * Gravity / 60;
+        float weight = (t.kind == Nugget || t.kind == Drop ? 1.0f : t.kind == MegaDump ? 12.0f : 3.0f) * Gravity / 60;
         return max(0.0f, impulse - weight * 2.5f) * 6;
     }
 
@@ -391,32 +701,6 @@ class AngryTurds : Screen
         return best;
     }
 
-    // A turd's body: a soft skin for Big Brown and the Nuggets' little ones, which squash as they hit and wobble back.
-    void makeBody(Turd@ t, const Vec2 &in at, const Vec2 &in velocity)
-    {
-        @t.body = Scene::spawn(at);
-        t.body.gravity = 1;
-        t.body.friction = 0.7f;
-        if (t.kind == BigBrown)
-        {
-            t.soft = t.body.softOutline(swirlOutline(t.radius), 3, 0.32f, 1.04f, 4.5f);
-            array<Vec2>@ skin = t.body.softPoints();
-            t.left1 = nearestPoint(skin, at + Vec2(-0.76f, 0.12f) * t.radius);
-            t.right1 = nearestPoint(skin, at + Vec2(0.76f, 0.12f) * t.radius);
-            t.left2 = nearestPoint(skin, at + Vec2(-0.5f, -0.35f) * t.radius);
-            t.right2 = nearestPoint(skin, at + Vec2(0.5f, -0.35f) * t.radius);
-        }
-        else if (t.kind == Nugget)
-            t.soft = t.body.softBall(t.radius, 1, 0.4f, 1.02f, 14);
-        if (!t.soft)
-        {
-            t.body.circle(t.radius);
-            t.body.mass = t.kind == Nuggets ? 2.4f : 3.0f;
-            t.body.spin = random(-200, 200);
-        }
-        t.body.velocity = velocity;
-    }
-
     void fire()
     {
         Kind k = queue[0];
@@ -424,8 +708,10 @@ class AngryTurds : Screen
         Turd t;
         t.kind = k;
         t.radius = radiusOf(k);
+        t.tricked = !hasTrick(k);
         makeBody(t, anchor + pull, pull * -Power);
         turds.insertLast(t);
+        if (firstShotAt < 0) firstShotAt = levelTime;
         float speed = pull.length() / MostPull;
         twang.play(0.7f);
         // The longer the pull, the higher it goes. One in thirty is the Brown Note.
@@ -449,36 +735,6 @@ class AngryTurds : Screen
         aimed = false;
     }
 
-    // The Nuggets split into three, fanned out.
-    void trick()
-    {
-        for (uint i = 0; i < turds.length(); i++)
-        {
-            Turd@ t = turds[i];
-            if (t.resting || t.tricked || t.kind != Nuggets || t.flown < 0.05f)
-                continue;
-            t.tricked = true;
-            Vec2 at = t.body.position, v = t.body.velocity;
-            t.body.destroy();
-            turds.removeAt(i);
-            for (int k = -1; k <= 1; k++)
-            {
-                Turd n;
-                n.kind = Nugget;
-                n.radius = radiusOf(Nugget);
-                n.tricked = true;
-                n.flown = t.flown;
-                makeBody(n, at + v.normalized().perpendicular() * float(k) * 16, v.rotated(float(k) * 12) * 1.05f);
-                turds.insertLast(n);
-            }
-            pop.play(0.6f);
-            farts[0].play(0.6f, 0, 1.8f);
-            Scene::burst("stink", at, 10);
-            Scene::burst("sparkle", at, 12);
-            return;
-        }
-    }
-
     // ---------------------------------------------------------------- playing
 
     Vec2 toWorld(const Vec2 &in screen)
@@ -491,6 +747,7 @@ class AngryTurds : Screen
         modeTime += dt;
         levelTime += dt;
         shake = max(0.0f, shake - dt * 3);
+        smellies(dt);
         hardest = max(0.0f, hardest - dt * 400);
         Vec2 mouse = toWorld(Input::mouse);
         bool click = Input::mousePressed(0);
@@ -499,6 +756,11 @@ class AngryTurds : Screen
         if (Input::keyPressed("R") || Input::pressed("alternate"))
         {
             begin(level);
+            return;
+        }
+        if (Input::keyPressed("Escape") || Input::pressed("cancel"))
+        {
+            leave("map");
             return;
         }
         bool c = Input::key("C"), d = Input::key("D");
@@ -554,7 +816,7 @@ class AngryTurds : Screen
         }
         else if (mode == Flying)
         {
-            if (click || accept || (autoplay && modeTime > 0.55f)) trick();
+            if (click || accept || (autoplay && modeTime > autoTrick())) trick();
             follow(dt);
         }
         else if (mode == Won || mode == Lost)
@@ -576,11 +838,18 @@ class AngryTurds : Screen
                 }
             }
             else if (modeTime > 1 && (click || accept || (autoplay && modeTime > 3)))
-                begin(mode == Won ? level + 1 : level);
+                onward();
         }
 
+        props(dt);
+        tricks(dt);
+        squad(dt);
+        bossHits();
+        bossDone();
+        golden(dt);
         squelch(dt);
         if (levelTime > 0.8f) hits();
+        banging();
         for (uint i = 0; i < smears.length(); i++) { smears[i].age += dt; smears[i].grow = min(1.0f, smears[i].grow + dt * 9); }
         restless(dt);
         for (uint i = 0; i < popups.length(); i++)
@@ -638,11 +907,15 @@ class AngryTurds : Screen
     // For autoplay: the pull whose path, ignoring what is in the way, passes nearest the nearest enemy.
     Vec2 solve()
     {
-        if (enemies.length() == 0) return Vec2(-MostPull, 0);
-        Enemy@ target = enemies[0];
-        for (uint i = 1; i < enemies.length(); i++)
-            if (enemies[i].body.position.x < target.body.position.x) @target = enemies[i];
+        Enemy@ target = null;
+        for (uint i = 0; i < enemies.length(); i++)
+            if (enemies[i].foe != Dryer && (target is null || enemies[i].body.position.x < target.body.position.x)) @target = enemies[i];
+        if (target is null) return Vec2(-MostPull, 0);
         Vec2 goal = target.body.position + Vec2(random(-15, 15), random(-15, 5));
+        if (target.foe == Cistern && target.valve !is null) goal = target.valve.body.position;
+        if (target.foe == Croc) goal = target.body.position + Vec2(110, -10);
+        if (target.foe == ZeroG) goal = target.body.position + Vec2(target.radius, 0);
+        float g = gravityNow();
         Vec2 best = Vec2(-MostPull, 0);
         float bestMiss = 1e9f;
         for (int a = -80; a <= 15; a += 1)
@@ -654,9 +927,9 @@ class AngryTurds : Screen
                 for (int k = 0; k < 160; k++)
                 {
                     float t = float(k) * 0.02f;
-                    Vec2 q = at + v * t + Vec2(0, 0.5f * Gravity * t * t);
+                    Vec2 q = at + v * t + Vec2(0, 0.5f * g * t * t);
                     miss = min(miss, q.distance(goal));
-                    if (q.y > Ground) break;
+                    if (q.y > Ground || q.y < Ground - 2000) break;
                 }
                 // Flatter shots first: a lob over is only for when nothing else reaches.
                 miss += float(-a) * 0.3f;
@@ -718,7 +991,7 @@ class AngryTurds : Screen
             if (calm > 0.6f)
             {
                 calm = 0;
-                if (enemies.length() > 0 && queue.length() > 0) hop();
+                if (foesLeft() > 0 && queue.length() > 0) hop();
                 else mode = Hopping;      // judge() decides
             }
         }
@@ -750,7 +1023,9 @@ class AngryTurds : Screen
     void judge(float dt)
     {
         if (mode == Won || mode == Lost) return;
-        if (enemies.length() == 0)
+        bool escaped = false;
+        for (uint i = 0; i < enemies.length(); i++) escaped = escaped || enemies[i].escaped;
+        if (foesLeft() == 0)
         {
             calm += dt;
             if (calm > 1.4f && (settled() || calm > 4))
@@ -765,7 +1040,7 @@ class AngryTurds : Screen
                 if (bonusLeft == 0) finish();
             }
         }
-        else if (queue.length() == 0 && mode == Hopping)
+        else if ((queue.length() == 0 && mode == Hopping) || escaped)
         {
             calm += dt;
             if (calm > 1.5f && (settled() || calm > 5))
@@ -773,7 +1048,7 @@ class AngryTurds : Screen
                 calm = 0;
                 mode = Lost;
                 modeTime = 0;
-                print("level " + (level + 1) + " lost, " + enemies.length() + " left, score " + score);
+                print("level " + Progress::label(world, level) + " lost, " + foesLeft() + " left, score " + score);
                 lose.play(0.6f);
             }
         }
@@ -781,17 +1056,89 @@ class AngryTurds : Screen
 
     void finish()
     {
-        print("level " + (level + 1) + " won, score " + score + " of " + mostScore);
+        print("level " + Progress::label(world, level) + " won, score " + score + " of " + mostScore);
         nuggets = 1;
         if (float(score) >= float(mostScore) * 0.5f) nuggets = 2;
         if (float(score) >= float(mostScore) * 0.75f) nuggets = 3;
-        if (score > best)
-        {
-            best = score;
-            record = true;
-            Save::set("best" + level, "" + best);
-        }
+        if (score > best) { best = score; record = true; }
+        Progress::record(world, level, nuggets, score);
         modeTime = 0;
+    }
+
+    // After the panel: on to the next level, or the map after a boss or the bonus, or the end after the last boss.
+    void onward()
+    {
+        if (mode != Won) { begin(level); return; }
+        if (world == Progress::Worlds && level == Progress::Boss) { leave("ending"); return; }
+        int toWorld, toLevel;
+        Progress::next(world, level, toWorld, toLevel);
+        if (toWorld < 0) { leave("ending"); return; }
+        if (oneWorld && autoplay) { load(world, level); return; }
+        if (toWorld != world || level >= Progress::Boss) { Progress::choose(toWorld, toLevel); leave("map"); return; }
+        load(toWorld, toLevel);
+    }
+
+    void leave(const string &in to)
+    {
+        music.stop(0.4f);
+        Scene::timeScale = 1;
+        Scene::gravity = Vec2(0, Gravity);
+        clear();
+        clearProps();
+        Screens::replace(to);
+    }
+
+    // For autoplay: when to do the trick, as each kind wants.
+    float autoTrick()
+    {
+        for (uint i = 0; i < turds.length(); i++)
+        {
+            Kind k = turds[i].kind;
+            if (turds[i].tricked) continue;
+            if (k == BeanBomb || k == Sticky || k == MegaDump) return 0.75f;
+            if (k == Floater) return 0.4f;
+            if (k == Boomerang) return 0.35f;
+        }
+        return 0.55f;
+    }
+
+    // The hidden Golden Turd: touch it with a turd to find it.
+    void golden(float dt)
+    {
+        if (!goldenHere) return;
+        goldenTime += dt;
+        if (goldenFound) return;
+        for (uint i = 0; i < turds.length(); i++)
+            if (turds[i].body.position.distance(goldenAt) < turds[i].radius + 22)
+            {
+                goldenFound = true;
+                Progress::markGolden(world, level);
+                score += 5000;
+                popup("GOLDEN TURD!", goldenAt + Vec2(0, -60), Art::Gold, 1.5f);
+                Scene::burst("sparkle", goldenAt, 40);
+                combo.play(0.7f, 0, 1.3f);
+                flash = 0.5f;
+                break;
+            }
+    }
+
+    void drawGolden(Canvas@ c)
+    {
+        if (!goldenHere) return;
+        float bob = sin(goldenTime * 3) * 4;
+        if (goldenFound)
+        {
+            // Found before: just a faint outline where it was.
+            c.alpha = 0.25f;
+            Art::turd(c, goldenAt + Vec2(0, bob), 0, 16, Golden, 0, Vec2(1, 0), goldenTime);
+            c.alpha = 1;
+            return;
+        }
+        c.blend = BlendAdd;
+        c.radial(goldenAt.x, goldenAt.y + bob, 46, 46, Color(0.5f, 0.4f, 0.1f), Color(0, 0, 0, 0));
+        c.blend = BlendAlpha;
+        Art::turd(c, goldenAt + Vec2(0, bob), sin(goldenTime * 2) * 8, 16, Golden, 1, Vec2(-1, 0), goldenTime);
+        if (fraction(goldenTime * 0.7f) < 0.3f) Art::sparkle(c, goldenAt.x + 14, goldenAt.y - 18 + bob, 8, Art::GoldLight);
     }
 
     // ---------------------------------------------------------------- damage
@@ -803,55 +1150,82 @@ class AngryTurds : Screen
         float impulse;
         for (int i = int(enemies.length()) - 1; i >= 0; i--)
         {
+            if (uint(i) >= enemies.length()) continue;
             Enemy@ e = enemies[uint(i)];
+            if (e.foe == Dryer) continue;
             float worst = 0;
             Vec2 where;
-            bool byTurd = false;
+            Turd@ by = null;
+            bool byBlock = false;
             for (uint k = 0; k < turds.length(); k++)
-                if (Scene::contact(e.body, turds[k].body, at, normal, impulse) && felt(turds[k], impulse) * 1.4f > worst)
+                if (Scene::contact(e.body, turds[k].body, at, normal, impulse))
                 {
-                    worst = felt(turds[k], impulse) * 1.4f;
-                    where = at;
-                    byTurd = true;
+                    float f = felt(turds[k], impulse) * 1.4f * hitsAs(turds[k].kind);
+                    if (f > worst) { worst = f; where = at; @by = turds[k]; byBlock = false; }
                 }
             for (uint k = 0; k < blocks.length(); k++)
-                if (Scene::contact(e.body, blocks[k].body, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; }
+                if (Scene::contact(e.body, blocks[k].body, at, normal, impulse))
+                {
+                    float f = impulse * (Stuffs::density(blocks[k].stuff) > 1.2f ? 1.3f : 1.0f);
+                    if (f > worst) { worst = f; where = at; @by = null; byBlock = !blocks[k].fixed; }
+                }
             for (uint k = 0; k < enemies.length(); k++)
-                if (k != uint(i) && Scene::contact(e.body, enemies[k].body, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; }
-            if (Scene::contact(e.body, floorBody, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; }
+                if (k != uint(i) && Scene::contact(e.body, enemies[k].body, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; @by = null; byBlock = false; }
+            if (Scene::contact(e.body, floorBody, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; @by = null; byBlock = false; }
+            for (uint k = 0; k < rats.length(); k++)
+                if (Scene::contact(e.body, rats[k].body, at, normal, impulse) && impulse + 200 > worst) { worst = impulse + 200; where = at; @by = null; }
             hardest = max(hardest, worst);
             shotHardest = max(shotHardest, worst);
             float damage = worst - 120;
             if (damage > 0)
             {
-                e.health -= damage;
-                e.hurt = 0.3f;
-                if (e.health <= 0) knockOut(uint(i));
+                e.byBlock = byBlock;
+                hurtEnemy(e, damage, by !is null ? by.body.position : where, 0);
+                if (e.health <= 0 && !e.boss) knockOut(uint(i));
+                else if (e.health <= 0 && e.boss && e.foe != Cistern && e.foe != Croc) knockOut(uint(i));
                 else if (damage > 60) ewws[randomInt(0, ewws.length() - 1)].play(0.35f, 0, random(1.1f, 1.3f));
             }
         }
         for (int i = int(blocks.length()) - 1; i >= 0; i--)
         {
+            if (uint(i) >= blocks.length()) continue;
             Block@ b = blocks[uint(i)];
-            if (b.stuff == Shelf) continue;
+            if (b.fixed && b.most >= 1e8f) continue;
             float worst = 0;
             Vec2 where;
-            bool byTurd = false;
+            Turd@ by = null;
             for (uint k = 0; k < turds.length(); k++)
-                if (Scene::contact(b.body, turds[k].body, at, normal, impulse) && felt(turds[k], impulse) * 1.3f > worst)
+                if (Scene::contact(b.body, turds[k].body, at, normal, impulse))
                 {
-                    worst = felt(turds[k], impulse) * 1.3f;
-                    where = at;
-                    byTurd = true;
+                    Turd@ t = turds[k];
+                    float f = felt(t, impulse) * 1.3f * hitsAs(t.kind);
+                    if (t.kind == Golden && !b.golden && !b.fixed)
+                    {
+                        // The Golden Turd turns what it touches to gold.
+                        b.golden = true;
+                        score += 250;
+                        popup("+250", b.body.position, Art::Gold, 0.7f);
+                        Scene::burst("sparkle", b.body.position, 12);
+                    }
+                    // Corny's kernels go straight through paper, card and glass.
+                    if (t.kind == Kernel && t.pierce > 0 && (b.stuff == Roll || b.stuff == Card || b.stuff == Cloth || b.stuff == Glass || b.stuff == Plastic))
+                    {
+                        t.pierce--;
+                        f = 1e6f;
+                    }
+                    if (f > worst) { worst = f; where = at; @by = t; }
                 }
-            for (uint k = 0; k < blocks.length(); k++)
-                if (k != uint(i) && Scene::contact(b.body, blocks[k].body, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; }
-            if (Scene::contact(b.body, floorBody, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; }
-            hardest = max(hardest, worst);
-            if (worst > 200)
+            if (!b.fixed)
             {
-                (b.stuff == Roll ? rollThud : cardThud).play(min(0.8f, worst / 1500), 0, random(0.85f, 1.2f));
+                for (uint k = 0; k < blocks.length(); k++)
+                    if (k != uint(i) && Scene::contact(b.body, blocks[k].body, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; @by = null; }
+                if (Scene::contact(b.body, floorBody, at, normal, impulse) && impulse > worst) { worst = impulse; where = at; @by = null; }
+                for (uint k = 0; k < rats.length(); k++)
+                    if (Scene::contact(b.body, rats[k].body, at, normal, impulse) && impulse + 150 > worst) { worst = impulse + 150; where = at; @by = null; }
             }
+            hardest = max(hardest, worst);
+            if (worst > 200 && worst < 1e5f) thud(b.stuff, worst);
+            if (b.thrown && worst > 60) worst = 1e6f;
             float damage = worst - 150;
             if (damage > 0)
             {
@@ -859,6 +1233,18 @@ class AngryTurds : Screen
                 if (b.health <= 0) smash(uint(i), where);
             }
         }
+    }
+
+    // The sound of something of some stuff hitting something.
+    void thud(Stuff s, float hard)
+    {
+        float loud = min(0.8f, hard / 1500);
+        int k = Stuffs::thud(s);
+        if (k == 0) rollThud.play(loud, 0, random(0.85f, 1.2f));
+        else if (k == 1) cardThud.play(loud, 0, random(0.85f, 1.2f));
+        else if (k == 2) rollThud.play(loud, 0, random(0.5f, 0.65f));
+        else if (k == 3) cardThud.play(loud, 0, random(1.7f, 2.0f));
+        else pop.play(loud * 0.6f, 0, random(1.5f, 1.8f));
     }
 
     float lastSplat = 0;
@@ -894,6 +1280,12 @@ class AngryTurds : Screen
             }
             if (worst < 150 || levelTime - t.lastHit < 0.1f) continue;
             t.lastHit = levelTime;
+            if (t.kind == Sticky && !t.stuck && !t.tricked && hit !is null)
+            {
+                t.stuck = true;
+                Scene::weld(t.body, hit is floorBody ? null : hit, where);
+                popup("STUCK!", where + Vec2(0, -40), Color(1, 0.7f, 0.4f), 0.9f);
+            }
             float hard = clamp(worst / 2500, 0, 1);
             // Squashed flat along the way it hit, then wobbling back like a jelly.
             // A soft one dents where it hit, deeper the harder, and wobbles back of itself.
@@ -999,7 +1391,7 @@ class AngryTurds : Screen
         }
         m.grow = streak ? 1.0f : 0.0f;
         smears.insertLast(m);
-        while (smears.length() > 220) smears.removeAt(0);
+        while (smears.length() > 90) smears.removeAt(0);
     }
 
     // A splatter on the bathroom wall behind: big, splashing the way it went, with drips running down.
@@ -1022,7 +1414,7 @@ class AngryTurds : Screen
             m.dripLong.insertLast(random(0.8f, 2.2f));
         }
         smears.insertLast(m);
-        while (smears.length() > 220) smears.removeAt(0);
+        while (smears.length() > 90) smears.removeAt(0);
     }
 
     void splatAt(const Vec2 &in at, float impulse)
@@ -1033,6 +1425,8 @@ class AngryTurds : Screen
         splats[size].play(0.5f + 0.2f * float(size), 0, random(0.9f, 1.15f));
         Scene::burst("splat", at, 6 + size * 6);
         shake = max(shake, 0.15f + 0.15f * float(size));
+        swarm.scare(at, 160 + 80 * float(size));
+        if (size == 2 && Scene::slowing == 0) Scene::slow(0.05f);
     }
 
     void knockOut(uint i)
@@ -1045,7 +1439,13 @@ class AngryTurds : Screen
         koShot++;
         int points = 5000 * koShot;
         score += points;
-        print("knocked out an enemy; " + enemies.length() + " left");
+        print("knocked out an enemy; " + foesLeft() + " left");
+        if (e.boss)
+        {
+            popup("BOSS FLUSHED!", at + Vec2(0, -160), Art::Gold, 1.8f);
+            score += 25000;
+            flushing.play(1, 0, 0.8f);
+        }
         popup("" + points, at + Vec2(0, -30), Color(0.55f, 0.85f, 1), 1.1f);
         if (koShot >= 2)
         {
@@ -1053,10 +1453,14 @@ class AngryTurds : Screen
             popup(calls[koShot > 4 ? 4 : koShot], at + Vec2(0, -110), Art::Gold, 1.5f);
             combo.play(0.6f, 0, 1 + 0.12f * float(koShot - 2));
             flash = 0.5f;
+            Scene::slow(0.1f);
             shake = max(shake, 0.7f);
         }
         Scene::burst("poof", at, 16);
         Scene::burst("stink", at, 10);
+        swarm.scare(at, 260);
+        // The last one: slow motion as it goes.
+        if (foesLeft() == 0) Scene::slow(1.1f, 0.25f);
         ewws[randomInt(0, ewws.length() - 1)].play(0.6f, 0, random(1.4f, 1.7f));
         pop.play(0.4f);
         shake = max(shake, 0.4f);
@@ -1071,28 +1475,48 @@ class AngryTurds : Screen
         float turn = b.body.rotation;
         b.body.destroy();
         blocks.removeAt(i);
-        bool paper = b.stuff == Roll;
-        int points = paper ? 500 : 300;
+        int points = b.golden ? 1000 : Stuffs::points(b.stuff);
         score += points;
-        popup("" + points, middle, Color(1, 1, 1), 0.8f);
-        Scene::burst(paper ? "paper" : "card", middle, paper ? 24 : 16);
-        (paper ? rollThud : cardThud).play(0.7f, 0, 0.7f);
-        // Scraps: a few small pieces that tumble and go.
-        for (int k = 0; k < 4; k++)
+        popup("" + points, middle, b.golden ? Art::Gold : Color(1, 1, 1), 0.8f);
+        Scene::burst(Stuffs::dust(b.stuff), middle, 22);
+        if (b.golden) Scene::burst("sparkle", middle, 16);
+        thud(b.stuff, 1100);
+        if (Stuffs::shatters(b.stuff)) cardThud.play(0.5f, 0, random(2.1f, 2.4f));
+        // A bath bomb goes off: next frame, so what it breaks isn't broken while this is still counting.
+        if (b.stuff == Bomb) bangs.insertLast(middle);
+        // Scraps: a few pieces that tumble and go; shards for what shatters.
+        bool shards = Stuffs::shatters(b.stuff);
+        int many = shards ? 6 : 4;
+        if (bits.length() > 80) many = 1;
+        for (int k = 0; k < many; k++)
         {
             Bit s;
-            s.w = b.w * random(0.3f, 0.5f);
-            s.h = b.h * random(0.3f, 0.5f);
+            s.w = max(4.0f, b.w * random(0.2f, shards ? 0.35f : 0.5f));
+            s.h = max(4.0f, b.h * random(0.2f, shards ? 0.35f : 0.5f));
             @s.body = Scene::spawn(middle + Vec2(random(-0.3f, 0.3f) * b.w, random(-0.3f, 0.3f) * b.h).rotated(turn));
             s.body.box(s.w, s.h);
             s.body.gravity = 1;
             s.body.mass = 0.1f;
             s.body.rotation = turn;
-            s.body.velocity = v + Vec2(random(-150, 150), random(-250, -50));
+            s.body.velocity = v + Vec2(random(-150, 150), random(-250, -50)) * (shards ? 1.5f : 1.0f);
             s.body.spin = random(-300, 300);
-            s.color = paper ? Color(0.96f, 0.94f, 0.88f) : Color(0.77f, 0.6f, 0.39f);
+            s.color = b.golden ? Art::Gold : Stuffs::scrap(b.stuff, b.shade);
             s.life = random(1.5f, 2.5f);
             bits.insertLast(s);
+        }
+    }
+
+    array<Vec2> bangs;
+
+    void banging()
+    {
+        array<Vec2> now = bangs;
+        bangs.resize(0);
+        for (uint i = 0; i < now.length(); i++)
+        {
+            blast(now[i], 140, 7500, 0.9f, false);
+            splats[2].play(0.8f, 0, 1.3f);
+            popup("FIZZ BANG!", now[i] + Vec2(0, -40), Color(0.8f, 0.6f, 1), 1);
         }
     }
 
@@ -1117,7 +1541,10 @@ class AngryTurds : Screen
         c.translate(640, 360);
         c.scale(zoom, zoom);
         c.translate(-(cam.x + jolt.x), -(cam.y + jolt.y));
-        bathroom(c);
+        Vec2 viewAt(cam.x - 720 / zoom, cam.y - 420 / zoom), viewSize(1440 / zoom, 840 / zoom);
+        Backdrops::back(c, world, viewAt, viewSize, Ground, right, levelTime);
+        propsBehind(c);
+        drawGolden(c);
         for (uint i = 0; i < blocks.length(); i++)
             groundShadow(c, blocks[i].body.position.x, blocks[i].body.position.y + blocks[i].h * 0.5f, blocks[i].w * 0.6f);
         for (uint i = 0; i < enemies.length(); i++)
@@ -1167,7 +1594,7 @@ class AngryTurds : Screen
             drawTurd(c, Vec2(at.x, Ground - r - hopping), 0, r, queue[i], 0, Vec2(1, 0));
         }
         // The next one in the pouch, or on its way there.
-        if (queue.length() > 0 && (mode == Ready || (mode == Hopping && enemies.length() > 0)))
+        if (queue.length() > 0 && (mode == Ready || (mode == Hopping && foesLeft() > 0)))
         {
             float r = radiusOf(queue[0]);
             Vec2 at = pouchPlace();
@@ -1203,8 +1630,12 @@ class AngryTurds : Screen
         }
         for (uint i = 0; i < turds.length(); i++) drawFlying(c, turds[i]);
         slingFront(c);
+        propsFront(c);
+        Backdrops::front(c, world, viewAt, viewSize, Ground, right, levelTime);
+        swarm.draw(c);
         c.pop();
         Scene::draw(c);
+        propsDark(c);
         // Popups, in the world but drawn over the particles.
         for (uint i = 0; i < popups.length(); i++)
         {
@@ -1234,99 +1665,6 @@ class AngryTurds : Screen
     {
         array<Vec2> p = { a, b, c, d };
         return p;
-    }
-
-    // The bathroom: pale tiles above a teal dado, a cream rail, a window with the light falling in, a towel, a loo roll,
-    // a skirting board and a checked lino floor. Every edge inked; every tile lit from the top.
-    void bathroom(Canvas@ c)
-    {
-        float top = cam.y - 420 / zoom, left = cam.x - 720 / zoom, wide = 1440 / zoom;
-        float dado = Ground - 300;
-        float tile = 80;
-        float x0 = floor(left / tile) * tile;
-        // The upper wall, lighter toward the window.
-        c.gradient(left, top, wide, dado - top, Color(0.84f, 0.93f, 0.95f), Color(0.74f, 0.87f, 0.9f));
-        for (float x = x0; x < left + wide; x += tile)
-        {
-            c.line(x, top, x, dado, 3, Color(0.62f, 0.76f, 0.81f));
-            c.line(x + 3, top, x + 3, dado, 2, Color(1, 1, 1, 0.45f));
-        }
-        for (float y = dado; y > top; y -= tile)
-        {
-            c.line(left, y, left + wide, y, 3, Color(0.62f, 0.76f, 0.81f));
-            c.line(left, y + 3, left + wide, y + 3, 2, Color(1, 1, 1, 0.45f));
-        }
-        // The dado: bigger teal tiles, darker, with their own grout.
-        c.gradient(left, dado, wide, Ground - dado, Color(0.38f, 0.66f, 0.72f), Color(0.3f, 0.55f, 0.62f));
-        for (float x = floor(left / 100) * 100; x < left + wide; x += 100)
-        {
-            c.line(x, dado, x, Ground, 3, Color(0.22f, 0.44f, 0.5f));
-            c.line(x + 3, dado, x + 3, Ground, 2, Color(1, 1, 1, 0.2f));
-        }
-        for (float y = Ground - 100; y > dado; y -= 100)
-        {
-            c.line(left, y, left + wide, y, 3, Color(0.22f, 0.44f, 0.5f));
-            c.line(left, y + 3, left + wide, y + 3, 2, Color(1, 1, 1, 0.2f));
-        }
-        // The rail along the top of the dado.
-        c.rect(left, dado - 14, wide, 22, Art::Ink);
-        c.rect(left, dado - 11, wide, 16, Color(0.97f, 0.93f, 0.82f));
-        c.rect(left, dado - 11, wide, 5, Color(1, 1, 1, 0.7f));
-        c.rect(left, dado + 8, wide, 8, Color(0, 0, 0, 0.12f));
-        // The window, with sky and a cloud going by, and the light it lets in.
-        float wx = 700, wy = Ground - 620;
-        c.blend = BlendAdd;
-        array<Vec2> beam = { Vec2(wx + 14, wy + 160), Vec2(wx + 206, wy + 160), Vec2(wx + 520, Ground), Vec2(wx + 200, Ground) };
-        c.polygon(beam, Color(0.25f, 0.22f, 0.12f, 0.35f));
-        c.blend = BlendAlpha;
-        c.roundRect(wx - 8, wy - 8, 236, 186, 8, Art::Ink);
-        c.roundRect(wx - 4, wy - 4, 228, 178, 6, Color(0.97f, 0.96f, 0.9f));
-        c.gradient(wx + 12, wy + 12, 196, 146, Color(0.4f, 0.7f, 0.98f), Color(0.8f, 0.92f, 1));
-        float cloud = 70 + sin(levelTime * 0.25f) * 35;
-        c.circle(wx + cloud, wy + 112, 14, White);
-        c.circle(wx + cloud + 18, wy + 104, 18, White);
-        c.circle(wx + cloud + 36, wy + 113, 13, White);
-        c.rect(wx + cloud, wy + 112, 36, 14, White);
-        c.rect(wx + 106, wy + 12, 8, 146, Color(0.97f, 0.96f, 0.9f));
-        c.rect(wx + 12, wy + 81, 196, 8, Color(0.97f, 0.96f, 0.9f));
-        c.line(wx + 30, wy + 30, wx + 60, wy + 20, 4, Color(1, 1, 1, 0.6f));
-        c.rect(wx - 16, wy + 168, 252, 14, Art::Ink);
-        c.rect(wx - 13, wy + 170, 246, 9, Color(0.97f, 0.96f, 0.9f));
-        // A towel on a rail, and a loo roll on its holder, by the sling.
-        float tx = 520, ty = Ground - 420;
-        c.rect(tx - 4, ty - 6, 128, 12, Art::Ink);
-        c.rect(tx, ty - 3, 120, 6, Color(0.8f, 0.82f, 0.85f));
-        array<Vec2> towel = { Vec2(tx + 8, ty), Vec2(tx + 112, ty), Vec2(tx + 116, ty + 130), Vec2(tx + 4, ty + 136) };
-        c.polygon(towel, Art::Ink);
-        array<Vec2> cloth = { Vec2(tx + 11, ty + 3), Vec2(tx + 109, ty + 3), Vec2(tx + 112, ty + 127), Vec2(tx + 7, ty + 132) };
-        c.polygon(cloth, Color(0.95f, 0.45f, 0.45f));
-        c.rect(tx + 9, ty + 96, 102, 10, Color(1, 0.85f, 0.85f));
-        c.rect(tx + 9, ty + 112, 102, 5, Color(1, 0.85f, 0.85f));
-        c.rect(tx + 70, ty + 3, 18, 120, Color(0, 0, 0, 0.08f));
-        c.circle(490, Ground - 210, 26, Art::Ink);
-        c.circle(490, Ground - 210, 22, Color(0.98f, 0.97f, 0.93f));
-        c.circle(490, Ground - 210, 8, Color(0.7f, 0.6f, 0.45f));
-        c.rect(486, Ground - 188, 22, 46, Art::Ink);
-        c.rect(489, Ground - 188, 16, 43, Color(0.98f, 0.97f, 0.93f));
-        // The floor: a skirting board, then lino in checks, darker further down.
-        c.rect(left, Ground, wide, 400, Color(0.2f, 0.3f, 0.36f));
-        float sq = 64;
-        for (int row = 0; row < 3; row++)
-        {
-            float y0 = Ground + float(row) * 30, h = 30;
-            for (float x = floor(left / sq) * sq; x < left + wide; x += sq)
-                if ((int(x / sq) + row) % 2 == 0) c.rect(x, y0, sq, h, Color(0.93f, 0.89f, 0.78f));
-                else c.rect(x, y0, sq, h, Color(0.32f, 0.5f, 0.58f));
-        }
-        c.gradient(left, Ground, wide, 90, Color(0, 0, 0, 0), Color(0.05f, 0.08f, 0.12f, 0.55f));
-        c.gradient(left, Ground + 90, wide, 310, Color(0.05f, 0.08f, 0.12f, 0.55f), Color(0.03f, 0.05f, 0.08f, 0.9f));
-        c.rect(left, Ground - 20, wide, 22, Art::Ink);
-        c.rect(left, Ground - 17, wide, 16, Color(0.97f, 0.95f, 0.88f));
-        c.rect(left, Ground - 17, wide, 4, Color(1, 1, 1, 0.8f));
-        c.gradient(left, Ground + 2, wide, 14, Color(0, 0, 0, 0.3f), Color(0, 0, 0, 0));
-        // A bath mat under the sling.
-        c.roundRect(216, Ground - 2, 228, 16, 8, Art::Ink);
-        c.roundRect(220, Ground + 1, 220, 10, 5, Color(0.55f, 0.82f, 0.5f));
     }
 
     // A soft dark patch on the floor under what is near it, smaller and fainter the higher it is.
@@ -1469,7 +1807,7 @@ class AngryTurds : Screen
         for (int i = 1; i <= 9; i++)
         {
             float t = float(i) * 0.05f;
-            Vec2 p = from + v * t + Vec2(0, 0.5f * Gravity * t * t);
+            Vec2 p = from + v * t + Vec2(0, 0.5f * gravityNow() * t * t);
             float a = 1 - float(i) / 11.0f;
             c.circle(p.x, p.y, 3.5f, Color(0.15f, 0.15f, 0.15f, a));
             float flap = sin(levelTime * 60 + float(i)) * 2;
@@ -1524,13 +1862,36 @@ class AngryTurds : Screen
         c.pop();
     }
 
+    // What the flies come to: each turd that has stopped, and the biggest splats up the wall, where they settle.
+    void smellies(float dt)
+    {
+        swarm.clearPlaces();
+        swarm.enterFrom = cam + Vec2(-660 / zoom, -160 / zoom);
+        swarm.viewAt = cam - Vec2(640, 360) / zoom;
+        swarm.viewSize = Vec2(1280, 720) / zoom;
+        for (uint i = 0; i < turds.length(); i++)
+        {
+            Turd@ t = turds[i];
+            if (!t.resting) continue;
+            swarm.place(t.body.position + Vec2(0, -t.radius * 0.6f), t.kind == Nugget ? 1.0f : 2.5f);
+        }
+        int walls = 0;
+        for (int i = int(smears.length()) - 1; i >= 0 && walls < 3; i--)
+        {
+            Smear@ m = smears[uint(i)];
+            if (!m.wall || m.age < 1.5f || m.size < 18) continue;
+            swarm.place(m.place, 1);
+            walls++;
+        }
+        swarm.update(dt);
+    }
+
     void drawFlying(Canvas@ c, Turd@ t)
     {
         Vec2 at = t.body.position;
         if (t.soft && t.body.isSoft)
         {
             drawSoftTurd(c, t);
-            drawFlies(c, t, at);
             return;
         }
         // Stretched along the way it flies; squashed where it hit, wobbling back.
@@ -1553,7 +1914,6 @@ class AngryTurds : Screen
         }
         drawTurd(c, Vec2(), t.body.rotation, t.radius, t.kind, t.resting ? -1 : 1, v);
         c.pop();
-        drawFlies(c, t, at);
     }
 
     // A soft turd, over its skin as it is now: the outline, the tiers bent with it, a shine, and a face that squashes
@@ -1566,8 +1926,9 @@ class AngryTurds : Screen
         Color dark(0.28f, 0.16f, 0.07f), body(0.48f, 0.29f, 0.13f), light(0.62f, 0.4f, 0.2f), shade(0.4f, 0.23f, 0.1f);
         Vec2 v = t.body.velocity;
         float mood = t.resting ? -1.0f : 1.0f;
+        if (t.kind == Runny) { body = Color(0.6f, 0.4f, 0.18f); light = Color(0.78f, 0.58f, 0.32f); }
         c.polygon(skin, body);
-        if (t.kind == Nugget)
+        if (t.kind == Nugget || t.kind == Runny || !t.soft || t.left1 == t.right1)
         {
             c.polygonLine(skin, 2.5f, dark);
             Vec2 mid = t.body.position;
@@ -1608,7 +1969,7 @@ class AngryTurds : Screen
         // The face, between the bottom tier's fold and the next, turned and stretched as they are.
         Vec2 a = skin[uint(t.left1)], b = skin[uint(t.right1)];
         Vec2 across = b - a;
-        float wide = across.length() / (1.52f * t.radius);
+        float wide = max(0.05f, across.length() / (1.52f * t.radius));
         Vec2 up = across.perpendicular();
         if (up.y > 0) up = up * -1;
         Vec2 middle = (a + b) * 0.5f + up.normalized() * (-0.36f * t.radius);
@@ -1623,21 +1984,6 @@ class AngryTurds : Screen
         c.ellipse(top.x, top.y, t.radius * 0.14f, t.radius * 0.08f, light);
     }
 
-    void drawFlies(Canvas@ c, Turd@ t, const Vec2 &in at)
-    {
-        if (t.resting)
-        {
-            // Flies that circle what has stopped.
-            for (int k = 0; k < 3; k++)
-            {
-                float a = t.flies * (3 + float(k)) + float(k) * 2.1f;
-                Vec2 f = at + Vec2(cos(a) * (t.radius + 14), sin(a * 1.3f) * 10 - t.radius - 12);
-                c.circle(f.x, f.y, 2.5f, Color(0.1f, 0.1f, 0.1f));
-                c.ellipse(f.x - 2, f.y - 3, 2.5f, 1.5f, Color(1, 1, 1, 0.7f));
-            }
-        }
-    }
-
     void drawTurd(Canvas@ c, const Vec2 &in at, float rotation, float r, Kind kind, float mood, const Vec2 &in look)
     {
         Art::turd(c, at, rotation, r, kind, mood, look, levelTime);
@@ -1650,49 +1996,39 @@ class AngryTurds : Screen
 
     void drawBlock(Canvas@ c, Block@ b)
     {
+        if (b.look == 7) return;      // a planet: drawn with the props
         c.push();
         c.translate(b.body.position.x, b.body.position.y);
         c.rotate(b.body.rotation);
         float w = b.w, h = b.h, x = -w * 0.5f, y = -h * 0.5f;
-        float worn = 1 - b.health / b.most;
-        if (b.stuff == Roll)
+        if (b.fixed && b.look == 3)
         {
-            // A toilet roll on its end: soft paper, shaded at the sides, with perforations.
-            Color paper(0.97f + b.shade, 0.95f + b.shade, 0.9f + b.shade);
-            c.roundRect(x - 2.5f, y - 2.5f, w + 5, h + 5, 8, Art::Ink);
-            c.roundRect(x, y, w, h, 6, Color(0.78f, 0.76f, 0.7f));
-            c.roundRect(x + 2, y + 2, w - 4, h - 4, 5, paper);
-            c.rect(x + 10, y + 3, 4, h - 6, Color(1, 1, 1, 0.8f));
-            c.rect(x + 2, y + 4, 6, h - 8, Color(0.88f, 0.86f, 0.8f));
-            c.rect(x + w - 8, y + 4, 6, h - 8, Color(0.88f, 0.86f, 0.8f));
-            for (float k = y + 12; k < y + h - 6; k += 14)
-                for (float j = x + 8; j < x + w - 8; j += 6)
-                    c.rect(j, k, 3, 1.5f, Color(0.8f, 0.78f, 0.72f));
-            // A loose sheet hangs down as it is knocked about.
-            if (worn > 0.25f)
-                c.polygon(shape(Vec2(x + w - 4, y + 6), Vec2(x + w + 4, y + 8 + worn * 30), Vec2(x + w - 8, y + 10 + worn * 34), Vec2(x + w - 10, y + 8)), paper);
-        }
-        else if (b.stuff == Card)
-        {
-            Color card(0.77f + b.shade, 0.6f + b.shade, 0.39f + b.shade);
+            // A grate: bars that small things fall between.
             c.rect(x - 2.5f, y - 2.5f, w + 5, h + 5, Art::Ink);
-            c.rect(x, y, w, h, Color(0.55f, 0.4f, 0.24f));
-            c.rect(x + 1.5f, y + 1.5f, w - 3, h - 3, card);
-            if (w > h)
-                for (float j = x + 6; j < x + w - 4; j += 7) c.line(j, y + 3, j, y + h - 3, 1, Color(0.68f, 0.52f, 0.33f));
-            else
-                for (float k = y + 6; k < y + h - 4; k += 7) c.line(x + 3, k, x + w - 3, k, 1, Color(0.68f, 0.52f, 0.33f));
-            c.rect(x + 1.5f, y + 1.5f, w - 3, 3, Color(1, 1, 1, 0.3f));
-            if (worn > 0.3f) c.line(x + w * 0.3f, y, x + w * 0.45f, y + h, 2, Color(0.45f, 0.32f, 0.18f));
+            c.rect(x, y, w, h, Color(0.3f, 0.32f, 0.35f));
+            for (float j = x + 6; j < x + w - 3; j += 12) c.rect(j, y + 2, 5, h - 4, Color(0.05f, 0.08f, 0.06f));
         }
+        else if (b.fixed && b.look == 6)
+        {
+            // A switch: a red button on a plate; pressed in once it has been hit.
+            bool pressed = b.health < b.most;
+            c.roundRect(x - 3, y - 3, w + 6, h + 6, 6, Art::Ink);
+            c.roundRect(x, y, w, h, 5, Color(0.6f, 0.62f, 0.66f));
+            c.circle(0, 0, w * 0.32f + 2, Art::Ink);
+            c.circle(0, pressed ? 2.0f : 0.0f, w * 0.32f, pressed ? Color(0.3f, 0.8f, 0.3f) : Art::Plunger);
+            if (!pressed && fraction(levelTime) < 0.5f) c.circle(-w * 0.1f, -w * 0.1f, w * 0.1f, Color(1, 1, 1, 0.7f));
+        }
+        else if (b.fixed && b.look == 4)
+        {
+            c.polygon(Art::shape3(Vec2(0, y), Vec2(w * 0.5f + 2, y + h), Vec2(-w * 0.5f - 2, y + h)), Art::Ink);
+            c.polygon(Art::shape3(Vec2(0, y + 4), Vec2(w * 0.5f - 2, y + h - 2), Vec2(-w * 0.5f + 2, y + h - 2)), Color(0.6f, 0.62f, 0.66f));
+        }
+        else if (b.round)
+            Stuffs::draw(c, b.stuff, w, h, true, 1 - b.health / b.most, b.shade, levelTime, world, b.golden);
         else
         {
-            // A shelf on the wall, on two brackets.
-            c.rect(x - 2.5f, y - 2.5f, w + 5, h + 5, Art::Ink);
-            c.rect(x, y, w, h, Color(0.96f, 0.96f, 0.94f));
-            c.rect(x, y + h - 4, w, 4, Color(0.8f, 0.8f, 0.78f));
-            c.polygon(shape(Vec2(x + 18, y + h), Vec2(x + 30, y + h), Vec2(x + 18, y + h + 30)), Color(0.6f, 0.6f, 0.62f));
-            c.polygon(shape(Vec2(x + w - 30, y + h), Vec2(x + w - 18, y + h), Vec2(x + w - 18, y + h + 30)), Color(0.6f, 0.6f, 0.62f));
+            float worn = b.most < 1e8f ? 1 - b.health / b.most : 0.0f;
+            Stuffs::draw(c, b.stuff, w, h, false, worn, b.shade, levelTime, world, b.golden);
         }
         c.pop();
     }
@@ -1714,6 +2050,11 @@ class AngryTurds : Screen
                 if (d < 300) { fear = max(fear, 1 - d / 300); toward = turds[i].body.position - at; }
             }
         if (mode == Ready && toward.lengthSquared() == 0) toward = anchor - at;
+        if (e.foe != Scrubbie)
+        {
+            drawSquad(c, e, fear, toward);
+            return;
+        }
         float r = e.radius;
         c.push();
         c.translate(at.x, at.y);
@@ -1763,15 +2104,20 @@ class AngryTurds : Screen
         Art::letters(c, sixDigits(int(shown)), 22, 40, 30, Art::Cream, Color(1, 1, 1), Art::Ink, AlignLeft);
         Art::pixels(c, pixel, "HI-SCORE", 640, 12, Color(1, 0.3f, 0.25f), AlignCenter, 2);
         Art::pixels(c, pixel, sixDigits(best > int(shown) ? best : int(shown)), 640, 40, Art::Cream, AlignCenter, 2);
-        Art::pixels(c, pixel, "WORLD 1-" + (level + 1), 1256, 12, Art::Gold, AlignRight, 2);
-        Art::pixels(c, tiny, upper(names[level]), 1256, 42, Art::Cream, AlignRight, 2);
+        Art::pixels(c, pixel, "WORLD " + Progress::label(world, level), 1256, 12, Art::Gold, AlignRight, 2);
+        Art::pixels(c, tiny, upper(levelName), 1256, 42, Art::Cream, AlignRight, 2);
         banner(c);
-        if (mode == Ready && level == 0 && queue.length() == 3 && levelTime > 2.6f && fraction(levelTime) < 0.7f)
+        if (mode == Ready && world == 1 && level == 0 && queue.length() == 3 && levelTime > 2.6f && fraction(levelTime) < 0.7f)
             Art::pixels(c, pixel, Input::usingPad ? "PULL BACK WITH THE STICK, A TO LET RIP" : "DRAG THE TURD BACK AND LET GO", 640, 680, Art::Cream, AlignCenter, 2);
-        if (mode == Flying && level == 3)
+        // Until a level has been beaten, a reminder to use each turd's trick.
+        if (mode == Flying && best == 0 && !autoplay)
             for (uint i = 0; i < turds.length(); i++)
-                if (turds[i].kind == Nuggets && !turds[i].tricked && fraction(levelTime * 3) < 0.6f)
-                    Art::pixels(c, pixel, "CLICK NOW TO SPLIT!", 640, 680, Art::Gold, AlignCenter, 2);
+                if (!turds[i].tricked && turds[i].flown > 0.15f && fraction(levelTime * 3) < 0.6f)
+                {
+                    Art::pixels(c, pixel, Input::usingPad ? "PRESS A FOR ITS TRICK!" : "CLICK NOW FOR ITS TRICK!", 640, 680, Art::Gold, AlignCenter, 2);
+                    break;
+                }
+        if (mode != Won && mode != Lost) bossBar(c);
         if (showHits)
             c.text(small, "Hardest hit: " + int(hardest), 20, 90, Color(0.6f, 0.1f, 0.1f));
         if ((mode == Won || mode == Lost) && bonusLeft == 0 && modeTime > 0.3f)
@@ -1809,8 +2155,8 @@ class AngryTurds : Screen
             c.rect(-900, -72, 1800, 144, Art::Plunger);
             c.rect(-900, -72, 1800, 20, Color(1, 1, 1, 0.18f));
             c.rect(-900, 52, 1800, 20, Color(0, 0, 0, 0.15f));
-            Art::pixels(c, pixel, "WORLD 1-" + (level + 1), 0, -62, Art::Cream, AlignCenter, 2);
-            Art::letters(c, upper(names[level]), 0, -26, 58, Art::Gold, Art::GoldLight, Art::Ink, AlignCenter, 0.3f, t, 0);
+            Art::pixels(c, pixel, "WORLD " + Progress::label(world, level), 0, -62, Art::Cream, AlignCenter, 2);
+            Art::letters(c, upper(levelName), 0, -26, levelName.length() > 18 ? 44.0f : 58.0f, Art::Gold, Art::GoldLight, Art::Ink, AlignCenter, 0.3f, t, 0);
             c.pop();
         }
         else
@@ -1894,7 +2240,7 @@ class AngryTurds : Screen
         Art::pixels(c, pixel, bristol[type], 0, y + 152, Art::Gold, AlignCenter, 2);
         if (modeTime > 1.2f)
         {
-            string say = won ? (int(level) + 1 < int(names.length()) ? "NEXT LEVEL" : "FROM THE TOP") : "TRY AGAIN";
+            string say = won ? (world == Progress::Worlds && level == Progress::Boss ? "THE END" : level >= Progress::Boss ? "TO THE MAP" : "NEXT LEVEL") : "TRY AGAIN";
             float w = Art::lettersWidth(say, 34) + 60;
             float pulse = 1 + 0.05f * sin(modeTime * 6);
             c.push();
@@ -1905,7 +2251,8 @@ class AngryTurds : Screen
             c.roundRect(-w * 0.5f + 10, -22, w - 20, 18, 9, Color(1, 1, 1, 0.22f));
             Art::letters(c, say, 0, -17, 34, Art::Cream, Color(1, 1, 1), Art::Ink, AlignCenter);
             c.pop();
-            Art::pixels(c, tiny, "R: AGAIN", 0, 236, Color(1, 1, 1, 0.6f), AlignCenter, 2);
+            Art::pixels(c, tiny, Input::usingPad ? "X: AGAIN    B: MAP" : "R: AGAIN    ESC: MAP", 0, 236, Color(1, 1, 1, 0.6f), AlignCenter, 2);
+            if (goldenHere && goldenFound) Art::pixels(c, tiny, "GOLDEN TURD FOUND", 0, -168, Art::Gold, AlignCenter, 2);
         }
         c.pop();
     }

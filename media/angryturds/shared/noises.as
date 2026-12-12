@@ -178,4 +178,23 @@ namespace Noises
         }
         return s;
     }
+    // A fly's buzz, to loop: a sawtooth hum near 220 hertz, its wings beating it louder and softer, the pitch wandering
+    // a little. A whole number of wobbles in its length, so that it loops without a click.
+    Samples@ buzz()
+    {
+        uint frames = uint(Rate * 1.0f);
+        Samples@ s = Samples(frames);
+        float phase = 0, low = 0;
+        for (uint i = 0; i < frames; i++)
+        {
+            float time = float(i) / Rate;
+            float pitch = 220 + 18 * sin(time * Turn * 3) + 7 * sin(time * Turn * 11);
+            phase = fraction(phase + pitch / Rate);
+            float saw = phase * 2 - 1;
+            low += (saw - low) * pass(1800);
+            float beat = 0.75f + 0.25f * sin(time * Turn * 40);
+            s.set(i, clamp(low * beat * 0.6f, -1, 1));
+        }
+        return s;
+    }
 }

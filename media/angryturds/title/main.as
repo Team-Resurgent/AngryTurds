@@ -6,12 +6,7 @@
 
 #include "shared:noises.as"
 #include "shared:art.as"
-
-class Fly
-{
-    Vec2 at;
-    float angle, speed, turn;
-}
+#include "shared:flies.as"
 
 class TitleScreen : Screen
 {
@@ -27,7 +22,7 @@ class TitleScreen : Screen
     int credits = 0;
     bool autoplay = false;
     int best = 0;
-    array<Fly> flies;
+    Swarm swarm;
     Samples@ coin, flushing, blip, melody, bass, boing;
     Voice music, music2;
     bool playing = false;
@@ -40,15 +35,7 @@ class TitleScreen : Screen
         array<string>@ given = System::arguments;
         for (uint i = 0; i < given.length(); i++) autoplay = autoplay || given[i] == "autoplay";
         for (int i = 0; i < 4; i++) best += parseInt(Save::get("best" + i, "0"));
-        for (int i = 0; i < 2; i++)
-        {
-            Fly f;
-            f.at = Vec2(random(300, 900), random(150, 300));
-            f.angle = random(0, 360);
-            f.speed = random(180, 260);
-            f.turn = random(-300, 300);
-            flies.insertLast(f);
-        }
+        swarm.enterFrom = Vec2(-60, 260);
         Samples@ quiet = Samples(64);
         @coin = @flushing = @blip = @melody = @bass = @boing = quiet;
         start(Coroutine(this.makeSounds));
@@ -62,6 +49,7 @@ class TitleScreen : Screen
         @coin = Noises::tune(coinNotes, 0.07f, 0.3f, 0.5f); nextUpdate();
         @blip = Noises::tune(blipNotes, 0.05f, 0.06f, 0.25f); nextUpdate();
         @boing = Noises::tune(boingNotes, 0.03f, 0.08f, 0.3f); nextUpdate();
+        @swarm.hum = Noises::buzz(); nextUpdate();
         @flushing = Noises::flush(); nextUpdate();
         array<float> tune = { 659.3f, 784, 659.3f, 523.3f, 587.3f, 587.3f, 493.9f, 392, 523.3f, 659.3f, 784, 880, 784, 659.3f, 587.3f, 523.3f,
                               659.3f, 784, 659.3f, 523.3f, 587.3f, 698.5f, 659.3f, 587.3f, 523.3f, 493.9f, 440, 493.9f, 523.3f, 392, 523.3f, 523.3f };
@@ -83,8 +71,9 @@ class TitleScreen : Screen
             if (leaving >= 1)
             {
                 music.stop();
+                swarm.stop();
                 music2.stop();
-                Screens::replace("main");
+                Screens::replace("map");
             }
             return;
         }
@@ -115,21 +104,11 @@ class TitleScreen : Screen
         }
         squash = max(0.0f, squash - dt * 4);
 
-        for (uint i = 0; i < flies.length(); i++)
-        {
-            Fly@ f = flies[i];
-            f.angle += f.turn * dt;
-            if (random() < dt * 1.5f) f.turn = random(-400, 400);
-            // Kept near the logo's middle.
-            Vec2 home = Vec2(640, 250) - f.at;
-            float want = atan2(home.y, home.x) * 180 / 3.14159f;
-            float off = want - f.angle;
-            while (off > 180) off -= 360;
-            while (off < -180) off += 360;
-            f.angle += off * dt * (home.length() > 300 ? 3.0f : 0.4f);
-            float a = f.angle * 3.14159f / 180;
-            f.at += Vec2(cos(a), sin(a)) * f.speed * dt;
-        }
+        // Flies round the logo, and round Big Brown when he is on the stage.
+        swarm.clearPlaces();
+        swarm.place(Vec2(640, 200), 2);
+        if (page == 0) swarm.place(Vec2(470, 470 + hop), 2);
+        swarm.update(dt);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -153,7 +132,7 @@ class TitleScreen : Screen
         else if (page == 1) topPoopers(c);
         else roster(c);
         logo(c);
-        for (uint i = 0; i < flies.length(); i++) fly(c, flies[i]);
+        swarm.draw(c);
         c.pop();
         if (leaving >= 0) swirl(c);
         topBar(c);
@@ -357,15 +336,6 @@ class TitleScreen : Screen
             Art::pixels(c, tiny, i < 2 ? what[i] : "COMING SOON", x, 582, Art::Cream, AlignCenter, 2);
         }
         c.pop();
-    }
-
-    void fly(Canvas@ c, Fly@ f)
-    {
-        float flap = sin(time * 80) * 3;
-        c.ellipse(f.at.x - 3, f.at.y - 4 - flap, 5, 3, Color(1, 1, 1, 0.75f));
-        c.ellipse(f.at.x + 3, f.at.y - 4 + flap, 5, 3, Color(1, 1, 1, 0.75f));
-        c.circle(f.at.x, f.at.y, 4, Art::Ink);
-        c.circle(f.at.x + 2, f.at.y - 1, 1.3f, Color(0.8f, 0.2f, 0.2f));
     }
 
     // The arcade's own line along the top: your score, the best, the credits.
