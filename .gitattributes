@@ -1,0 +1,5 @@
+# Pictures and sounds are binary, whatever git would guess.
+*.png binary
+*.wav binary
+*.xm binary
+*.sfn binary

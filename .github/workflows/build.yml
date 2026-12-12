@@ -1,0 +1,388 @@
+name: Build
+
+# Builds Angry Turds for every platform the engine releases for, with the engine from NexgenRedux. A push to main puts them
+# all in the rolling "latest" release.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths-ignore: [ "README.md", "docs/**" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The branch, tag or commit of NexgenRedux to build with. The game needs a89a0a0 or later: soft bodies on the plane.
+  ENGINE_REF: "1.0.5"
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: linux-x64, os: ubuntu-22.04, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: macos-x64, os: macos-15-intel }
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: game
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the game has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r game/media media
+        mkdir media/showcase
+
+    - name: Install X11 and OpenGL headers
+      if: runner.os == 'Linux'
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libgl-dev
+
+    - name: Build
+      run: |
+        media="$PWD/media"
+        if [ "$RUNNER_OS" = Windows ]; then media="$(cygpath -m "$media")"; fi
+        cmake -S nexgen/engine -B build -DCMAKE_BUILD_TYPE=Release "-DNX_MEDIA=$media" ${{ matrix.options }}
+        cmake --build build --config Release --target showcase --parallel 4
+
+    # Packaged, then run with no window or GPU: the scripts have to compile and run.
+    - name: Package and try it
+      run: |
+        package="AngryTurds-${{ matrix.name }}"
+        mkdir -p "dist/$package"
+        case "$RUNNER_OS" in
+          Windows) cp -r build/showcase/Release/nexgen.exe build/showcase/Release/media "dist/$package/"
+                   program="dist/$package/nexgen.exe" ;;
+          Linux)   cp -r build/showcase/nexgen build/showcase/media "dist/$package/"
+                   program="dist/$package/nexgen" ;;
+          macOS)   app="dist/$package/Angry Turds.app"
+                   cp -R build/showcase/nexgen.app "$app"
+                   codesign --force --deep --sign - "$app"
+                   program="$app/Contents/MacOS/nexgen" ;;
+        esac
+        "$program" --null --frames 60 2>&1 | tee run.log
+        grep -q "EXIT OK" run.log
+        ! grep -q "\[error\]" run.log
+        cd dist
+        case "$RUNNER_OS" in
+          Windows) 7z a -bso0 "$package.zip" "$package" ;;
+          Linux)   tar czf "$package.tar.gz" "$package" ;;
+          macOS)   ditto -c -k --keepParent "$package" "$package.zip" ;;
+        esac
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: AngryTurds-${{ matrix.name }}
+        path: |
+          dist/*.zip
+          dist/*.tar.gz
+        if-no-files-found: error
+
+  xboxog:
+    name: xbox-og
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: game
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5.4.0
+      with:
+        dotnet-version: 8.0.x
+
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r game/media media
+        mkdir media/showcase
+
+    - name: Stage RXDK clang, SDK and host tools
+      shell: pwsh
+      working-directory: nexgen
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: ./engine/tools/stage-rxdk.ps1
+
+    - name: Build the cook tool
+      run: |
+        cmake -S nexgen/engine -B build-host "-DNX_MEDIA=$("$PWD/media".Replace('\', '/'))"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build build-host --config Release --target cook --parallel 4
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        $cook = (Get-ChildItem ..\..\build-host -Recurse -Filter cook.exe | Select-Object -First 1).FullName.Replace('\', '/')
+        $media = (Resolve-Path ..\..\media).Path.Replace('\', '/')
+        cmake --preset xboxog-release "-DNX_COOK=$cook" "-DNX_MEDIA=$media"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset xboxog-release --target showcase_iso
+
+    - name: Package
+      shell: bash
+      run: |
+        out=nexgen/engine/build/xboxog-release
+        package=dist/AngryTurds-xbox-og
+        mkdir -p "$package"
+        cp -r "$out/Build/showcase/." "$package/"
+        cp "$out/XISO/showcase.iso" "$package.iso"
+        test -f "$package/default.xbe"
+        test -f "$package/media/angryturds/title/main.as"
+        cd dist && 7z a -bso0 AngryTurds-xbox-og.zip AngryTurds-xbox-og
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: AngryTurds-xbox-og
+        path: |
+          dist/*.zip
+          dist/*.iso
+        if-no-files-found: error
+
+  uwp:
+    name: uwp-x64
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: game
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the game has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r game/media media
+        mkdir media/showcase
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        $media = (Resolve-Path ..\..\media).Path.Replace('\', '/')
+        cmake --preset uwp "-DNX_MEDIA=$media"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset uwp --target showcase --parallel 4
+
+    # Windows installs only signed packages. The certificate is made for this build and shipped with it.
+    - name: Sign and package
+      run: |
+        $package = 'AngryTurds-uwp-x64'
+        $built = Get-ChildItem nexgen/engine/build/uwp/AppPackages -Recurse -Include *.msix, *.appx | Where-Object { $_.FullName -notmatch 'Dependencies' } | Select-Object -First 1
+        if (-not $built) { throw 'no app package was built' }
+        New-Item -ItemType Directory -Force "dist/$package" | Out-Null
+        Copy-Item "$($built.Directory.FullName)/*" "dist/$package" -Recurse
+        $msix = Get-ChildItem "dist/$package" -File | Where-Object { $_.Extension -in '.msix', '.appx' } | Select-Object -First 1
+        $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=TeamResurgent' -KeyUsage DigitalSignature -FriendlyName 'Angry Turds' -CertStoreLocation Cert:/CurrentUser/My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+        Export-Certificate -Cert $cert -FilePath ($msix.FullName -replace '[.][^.]+$', '.cer') | Out-Null
+        $sdk = Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+        & $sdk.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $msix.FullName
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & (Join-Path $sdk.DirectoryName 'makeappx.exe') unpack /p $msix.FullName /d unpacked /o | Out-Null
+        if (-not (Test-Path unpacked/media/angryturds/title/main.as)) { throw 'the game is not in the package' }
+        Compress-Archive "dist/$package" "dist/$package.zip"
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: AngryTurds-uwp-x64
+        path: dist/*.zip
+        if-no-files-found: error
+
+  # The engine's own package name and label are changed, so that the game installs beside Nexgen rather than over it.
+  android:
+    name: android-arm64
+    runs-on: ubuntu-latest
+    env:
+      NDK: 27.2.12479018
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: game
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the game has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r game/media media
+        mkdir media/showcase
+
+    - name: Install Ninja and the NDK
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        sdk="$RUNNER_TEMP/android-sdk"
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null || true
+        "$sdkmanager" --sdk_root="$sdk" --install "ndk;$NDK" > /dev/null
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        export ANDROID_NDK_HOME="$RUNNER_TEMP/android-sdk/ndk/$NDK"
+        cmake --preset android "-DNX_MEDIA=$GITHUB_WORKSPACE/media"
+        cmake --build --preset android --parallel 4 --target showcase
+
+    # With an ANDROID_KEYSTORE secret (base64; passwords "android", alias androiddebugkey) a new package installs over
+    # the one before; without it each build is signed with a key of its own, and the old one has to be removed first.
+    - name: Package
+      env:
+        ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      run: |
+        manifest=nexgen/engine/platform/android/AndroidManifest.xml
+        sed -i 's/package="com.teamresurgent.nexgen"/package="com.teamresurgent.angryturds"/; s/android:label="Nexgen"/android:label="Angry Turds"/g' "$manifest"
+        grep -q com.teamresurgent.angryturds "$manifest"
+        mkdir -p dist
+        key=()
+        if [ -n "$ANDROID_KEYSTORE" ]; then
+          printf %s "$ANDROID_KEYSTORE" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/game.keystore"
+          key=(--keystore "$RUNNER_TEMP/game.keystore")
+        fi
+        python3 nexgen/engine/tools/make_apk.py nexgen/engine/build/android/libnexgen.so media dist/AngryTurds-android-arm64.apk "${key[@]}"
+        unzip -l dist/AngryTurds-android-arm64.apk | grep -q assets/media/angryturds/title/main.as
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: AngryTurds-android-arm64
+        path: dist/*.apk
+        if-no-files-found: error
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    env:
+      EMSCRIPTEN: 7.0.1
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: game
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the game has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r game/media media
+        mkdir media/showcase
+
+    - name: Install Ninja and Emscripten
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        git clone --depth 1 --branch "$EMSCRIPTEN" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        cmake --preset web "-DNX_MEDIA=$GITHUB_WORKSPACE/media"
+        cmake --build --preset web --parallel 4 --target showcase
+
+    - name: Package
+      run: |
+        mkdir -p dist/AngryTurds-web
+        cp nexgen/engine/build/web/showcase/nexgen.{html,js,wasm,data} dist/AngryTurds-web/
+        test "$(stat -c %s dist/AngryTurds-web/nexgen.data)" -gt 200000
+        cd dist && zip -qr AngryTurds-web.zip AngryTurds-web
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: AngryTurds-web
+        path: dist/*.zip
+        if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [ desktop, xboxog, uwp, android, web ]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Never cancelled once it has started: a newer push's release waits for it to finish.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0   # v5.0.0
+      with:
+        path: dist
+        pattern: AngryTurds-*
+        merge-multiple: true
+
+    - name: Publish
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        cat > notes.md <<'EOF'
+        Angry Turds: pull back the Y-fronts, aim, and let rip at the Sanitation Squad. Made with Nexgen Redux.
+
+        | Download | What to do |
+        |---|---|
+        | `windows-x64`, `windows-arm64` | Unzip and run `nexgen.exe` |
+        | `linux-x64` | Unpack and run `./nexgen` |
+        | `macos-arm64`, `macos-x64` | Unzip and open the app. It is not notarised: the first time, right-click it and choose Open |
+        | `uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
+        | `android-arm64` | An arm64 phone or tablet with Vulkan 1.1: allow installing unknown apps and open the `.apk` |
+        | `web` | Serve the folder from a web server (`python3 -m http.server` will do) and open `nexgen.html` |
+        | `xbox-og` | Original Xbox: copy the folder to the console and run `default.xbe`, or run the `.iso` in xemu or from an ODE |
+
+        EOF
+        echo "Built from ${GITHUB_SHA} with NexgenRedux ${ENGINE_REF}." >> notes.md
+        # Moved rather than made again, so download links keep working.
+        if gh release view latest > /dev/null 2>&1; then
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload latest dist/* --clobber
+          gh release edit latest --notes-file notes.md --latest
+        else
+          gh release create latest dist/* --target "$GITHUB_SHA" --title "Angry Turds (latest build)" --notes-file notes.md --latest
+        fi

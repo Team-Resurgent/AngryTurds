@@ -1,0 +1,11 @@
+{
+  "particles": {
+    "splat":   { "life": [0.4, 0.9], "speed": [160, 520], "size": [16, 6], "color": "#5c3317", "colorEnd": "#3f220f00", "gravity": 1, "drag": 0.5 },
+    "spray":   { "life": [0.25, 0.55], "speed": [250, 700], "size": [7, 2], "color": "#7a4a22", "colorEnd": "#5c331700", "gravity": 1.2, "drag": 0.3 },
+    "paper":   { "life": [0.7, 1.5], "speed": [80, 340], "size": [11, 7], "color": "#f6f2e8", "colorEnd": "#f6f2e800", "gravity": 0.45, "drag": 1.6 },
+    "card":    { "life": [0.5, 1.1], "speed": [90, 320], "size": [10, 4], "color": "#c49a63", "colorEnd": "#a87c4400", "gravity": 1, "drag": 1 },
+    "poof":    { "life": [0.35, 0.8], "speed": [40, 200], "size": [26, 54], "color": "#ffffffd8", "colorEnd": "#ffffff00", "drag": 3, "radius": 10 },
+    "stink":   { "life": [0.9, 1.7], "speed": [25, 70], "size": [12, 34], "color": "#9acd32a0", "colorEnd": "#6b8e2300", "gravity": -0.04, "drag": 1, "angle": -90, "spread": 60, "radius": 8 },
+    "sparkle": { "life": [0.4, 0.9], "speed": [60, 280], "size": [9, 0], "color": "#ffe066", "colorEnd": "#ff990000", "blend": "add", "drag": 2 }
+  }
+}
