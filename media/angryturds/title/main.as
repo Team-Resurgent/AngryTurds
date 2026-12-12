@@ -50,8 +50,8 @@ class TitleScreen : Screen
         @coin = Noises::tune(coinNotes, 0.07f, 0.3f, 0.5f); nextUpdate();
         @blip = Noises::tune(blipNotes, 0.05f, 0.06f, 0.25f); nextUpdate();
         @boing = Noises::tune(boingNotes, 0.03f, 0.08f, 0.3f); nextUpdate();
-        @swarm.hum = Noises::buzz(); nextUpdate();
-        @flushing = Noises::flush(); nextUpdate();
+        @swarm.hum = Noises::fly(); nextUpdate();
+        @flushing = Noises::flushed(); nextUpdate();
     }
 
     void update(float dt)

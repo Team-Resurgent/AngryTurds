@@ -69,7 +69,7 @@ class EndingScreen : Screen
 
     void makeSounds()
     {
-        @flushing = Noises::flush(); nextUpdate();
+        @flushing = Noises::flushed(); nextUpdate();
         array<float> fanNotes = { 523.3f, 523.3f, 523.3f, 659.3f, 784, 659.3f, 784, 1046.5f };
         @fanfare = Noises::tune(fanNotes, 0.11f, 0.6f, 0.5f); nextUpdate();
         array<float> boingNotes = { 196, 262, 330 };

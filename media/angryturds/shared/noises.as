@@ -20,6 +20,26 @@ namespace Noises
 
     // A fart: a buzzing pulse, the pitch wobbling as lips do, with a wet hiss mixed in as wanted, and fluttering
     // breaks. base is its pitch in hertz, wet from 0 (a clean toot) to 1 (don't ask).
+    // A sound from shared/sounds, made ahead of time by tools/make_sounds.py; null if it isn't there, for the
+    // game to make its own instead.
+    Samples@ file(const string &in name)
+    {
+        return Assets::samples("shared:sounds/" + name + ".wav");
+    }
+
+    // The fly's buzz and the flush, from their files if they are there.
+    Samples@ fly()
+    {
+        Samples@ s = file("buzz");
+        return s is null ? buzz() : s;
+    }
+
+    Samples@ flushed()
+    {
+        Samples@ s = file("flush");
+        return s is null ? flush() : s;
+    }
+
     Samples@ fart(float base, float seconds, float wet, float flutter = 1)
     {
         uint frames = uint(Rate * seconds);

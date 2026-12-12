@@ -24,8 +24,8 @@ A work in progress. Fling soft, squelchy, furious poops from a slingshot made of
 their forts of bog roll, cardboard and shelves. Every turd is a soft body that squashes as it lands and splats what it
 hits. The game has an arcade title screen with attract mode, combos, a score that counts up, golden nuggets and your
 Bristol Score. It runs on [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) and uses its 2D soft bodies,
-physics, particles and sound. Every sound (farts, splats, the twang, "Ewww!", the flush, the tune) is made by the script
-as the game starts, and the music is twelve original XM tracks, one for each world plus the map, the bosses and the
+physics, particles and sound. Every sound (farts, splats, the twang, "Ewww!", glass smashing, the flush, the flies) is
+synthesised from models of how the real thing makes it, by `tools/make_sounds.py`, with no recordings; the music is twelve original XM tracks, one for each world plus the map, the bosses and the
 ending. The game and all its art are original.
 
 **Download:** the [latest build](https://github.com/Team-Resurgent/AngryTurds/releases/latest) has versions for Windows, Linux, macOS, Android, the web, Xbox One and Series, and the original Xbox, with how to run each. On Windows, unzip and run `nexgen.exe`.
@@ -47,7 +47,7 @@ Squad, seventeen materials, a world map that keeps your stars and golden turds, 
 
 The scripts are in `media/angryturds`: `title` is the title screen, `map` the world map, `main` the game, `ending` the
 ending, and `shared` the art, lettering, sounds, music and levels they share. The levels are written by
-`tools/make_levels.py` and the music by `tools/make_music.py`; `tools/check_levels.py` plays every level headless. Run it with an unpacked Nexgen release or an engine build of the version in `NEXGEN_VERSION`:
+`tools/make_levels.py`, the music by `tools/make_music.py` and the sounds by `tools/make_sounds.py`; `tools/check_levels.py` plays every level headless. Run it with an unpacked Nexgen release or an engine build of the version in `NEXGEN_VERSION`:
 
     py -3 tools/run.py --nexgen <folder with nexgen.exe and media/engine> -- --dev
 

@@ -251,7 +251,7 @@ class MapScreen : Screen
         @whoosh = Noises::tune(upNotes, 0.035f, 0.12f, 0.4f); nextUpdate();
         @pop = Noises::tune(popNotes, 0.03f, 0.06f, 0.2f); nextUpdate();
         @fanfare = Noises::tune(fanNotes, 0.08f, 0.35f, 0.5f); nextUpdate();
-        @flushing = Noises::flush(); nextUpdate();
+        @flushing = Noises::flushed(); nextUpdate();
         // A strolling tune of its own, only wanted if the map's music hasn't come.
         if (!song.failed) return;
         array<float> tune = { 523.3f, 659.3f, 784, 659.3f, 698.5f, 880, 784, 0, 659.3f, 784, 1046.5f, 784, 880, 784, 659.3f, 0,
