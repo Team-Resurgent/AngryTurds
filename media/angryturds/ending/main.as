@@ -95,7 +95,7 @@ class EndingScreen : Screen
     void updateMusic()
     {
         if (musicOn) return;
-        if (song.ready && !song.failed) { music = song.playMusic(0.6f, 1.0f); musicOn = true; }
+        if (song.ready && !song.failed) { music = song.playMusic(1.0f, 1.0f); musicOn = true; }
         else if (song.failed && ownTune && phase >= 1)
         {
             music = tuneA.play(0.3f, 0, 1, true);

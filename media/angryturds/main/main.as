@@ -203,6 +203,7 @@ class AngryTurds : Screen, Props, Tricks, Squad
         for (uint i = 0; i < given.length(); i++)
         {
             autoplay = autoplay || given[i] == "autoplay";
+            if (given[i] == "nomusic") noMusic = true;
             // -- level 3 7: World 3's eighth level (levels from 1; 16 the boss, 17 the bonus).
             if (given[i] == "level" && i + 2 < given.length())
             {
@@ -277,13 +278,25 @@ class AngryTurds : Screen, Props, Tricks, Squad
     }
 
     // The music for a world, or the boss's; changed only when it is another tune.
+    // -- nomusic plays no music, for recording footage to put a soundtrack over.
+    bool noMusic = false;
     void tune(const string &in name)
     {
         if (playing == name) return;
         playing = name;
+        if (noMusic) return;
         music.stop(0.6f);
-        Sound@ s = Assets::sound("shared:music/" + name + ".xm");
-        if (s !is null) music = s.playMusic(1.0f, 0.8f);
+        @coming = Assets::sound("shared:music/" + name + ".xm");
+    }
+
+    // A track asked for by tune(), started once it has loaded.
+    Sound@ coming;
+
+    void startTune()
+    {
+        if (coming is null || !coming.ready) return;
+        if (!coming.failed) music = coming.playMusic(1.0f, 0.8f);
+        @coming = null;
     }
 
     Kind kindNamed(const string &in name)
@@ -744,6 +757,7 @@ class AngryTurds : Screen, Props, Tricks, Squad
 
     void update(float dt)
     {
+        startTune();
         modeTime += dt;
         levelTime += dt;
         shake = max(0.0f, shake - dt * 3);

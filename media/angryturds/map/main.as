@@ -635,7 +635,7 @@ class MapScreen : Screen
         if (musicOn) return;
         if (song.ready && !song.failed)
         {
-            music = song.playMusic(0.6f, 1.0f);
+            music = song.playMusic(1.0f, 1.0f);
             musicOn = true;
         }
         else if (song.failed && ownTune)

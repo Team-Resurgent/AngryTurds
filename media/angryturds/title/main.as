@@ -23,8 +23,9 @@ class TitleScreen : Screen
     bool autoplay = false;
     int best = 0;
     Swarm swarm;
-    Samples@ coin, flushing, blip, melody, bass, boing;
-    Voice music, music2;
+    Samples@ coin, flushing, blip, boing;
+    Sound@ song = Assets::sound("shared:music/title.xm");
+    Voice music;
     bool playing = false;
     float hop = 0, hopSpeed = 0;     // Big Brown's bounce
     float squash = 0;
@@ -37,12 +38,12 @@ class TitleScreen : Screen
         for (int i = 0; i < 4; i++) best += parseInt(Save::get("best" + i, "0"));
         swarm.enterFrom = Vec2(-60, 260);
         Samples@ quiet = Samples(64);
-        @coin = @flushing = @blip = @melody = @bass = @boing = quiet;
+        @coin = @flushing = @blip = @boing = quiet;
         start(Coroutine(this.makeSounds));
         Input::wantsPointer = true;
     }
 
-    // A bouncy tune of its own, a coin, a blip: made a piece at a time, as each is a lot of sums.
+    // A coin, a blip, a boing, the flies and the flush: made a piece at a time, as each is a lot of sums.
     void makeSounds()
     {
         array<float> coinNotes = { 988, 1319 }, blipNotes = { 660 }, boingNotes = { 196, 262, 330 };
@@ -51,19 +52,17 @@ class TitleScreen : Screen
         @boing = Noises::tune(boingNotes, 0.03f, 0.08f, 0.3f); nextUpdate();
         @swarm.hum = Noises::buzz(); nextUpdate();
         @flushing = Noises::flush(); nextUpdate();
-        array<float> tune = { 659.3f, 784, 659.3f, 523.3f, 587.3f, 587.3f, 493.9f, 392, 523.3f, 659.3f, 784, 880, 784, 659.3f, 587.3f, 523.3f,
-                              659.3f, 784, 659.3f, 523.3f, 587.3f, 698.5f, 659.3f, 587.3f, 523.3f, 493.9f, 440, 493.9f, 523.3f, 392, 523.3f, 523.3f };
-        @melody = Noises::tune(tune, 0.13f, 0.13f, 0.5f); nextUpdate();
-        array<float> low = { 130.8f, 98, 130.8f, 98, 110, 82.4f, 87.3f, 98, 130.8f, 98, 130.8f, 98, 87.3f, 98, 130.8f, 130.8f };
-        @bass = Noises::tune(low, 0.26f, 0.26f, 0.25f); nextUpdate();
-        music = melody.play(0.45f, 0, 1, true);
-        music2 = bass.play(0.5f, 0, 1, true);
-        playing = true;
     }
 
     void update(float dt)
     {
         time += dt;
+        // The title's track, once it has loaded.
+        if (!playing && song !is null && song.ready && !song.failed)
+        {
+            music = song.playMusic(1.0f, 0.6f);
+            playing = true;
+        }
         pageTime += dt;
         if (leaving >= 0)
         {
@@ -72,7 +71,6 @@ class TitleScreen : Screen
             {
                 music.stop();
                 swarm.stop();
-                music2.stop();
                 Screens::replace("map");
             }
             return;
