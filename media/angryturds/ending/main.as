@@ -69,19 +69,19 @@ class EndingScreen : Screen
 
     void makeSounds()
     {
-        @flushing = Noises::flushed(); nextUpdate();
+        @flushing = Noises::file("flush"); nextUpdate();
         array<float> fanNotes = { 523.3f, 523.3f, 523.3f, 659.3f, 784, 659.3f, 784, 1046.5f };
         @fanfare = Noises::tune(fanNotes, 0.11f, 0.6f, 0.5f); nextUpdate();
         array<float> boingNotes = { 196, 262, 330 };
         @boing = Noises::tune(boingNotes, 0.03f, 0.08f, 0.3f); nextUpdate();
-        @bang = Noises::thud(2500, 1); nextUpdate();
+        @bang = Noises::file("thud_card"); nextUpdate();
         array<float> popNotes = { 1200, 1600 };
         @pop = Noises::tune(popNotes, 0.02f, 0.05f, 0.2f); nextUpdate();
         array<float> coinNotes = { 988, 1319 };
         @coin = Noises::tune(coinNotes, 0.07f, 0.3f, 0.5f); nextUpdate();
         array<float> tickNotes = { 1760 };
         @tick = Noises::tune(tickNotes, 0.02f, 0.025f, 0.25f); nextUpdate();
-        @noo = Noises::eww(170); nextUpdate();
+        @noo = Noises::file("eww3"); nextUpdate();
         if (!song.failed) return;
         // A victory march of its own, if the ending's music hasn't come.
         array<float> tune = { 523.3f, 659.3f, 784, 1046.5f, 784, 659.3f, 784, 784, 698.5f, 880, 1046.5f, 880, 784, 698.5f, 659.3f, 659.3f,

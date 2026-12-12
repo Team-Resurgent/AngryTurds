@@ -225,38 +225,31 @@ class AngryTurds : Screen, Props, Tricks, Squad
 
     void makeSounds()
     {
-        // The sounds made ahead of time, in shared/sounds; any that isn't there is made here, as it was before.
-        Samples@ s;
-        @s = Noises::file("twang"); @twang = s is null ? Noises::twang() : s; nextUpdate();
-        @s = Noises::file("creak"); @creak = s is null ? Noises::creak() : s; nextUpdate();
-        for (int i = 0; i < 6; i++)
-        {
-            @s = Noises::file("fart" + (i + 1));
-            @farts[i] = s is null ? Noises::fart(random(55, 120), random(0.35f, 0.9f), float(i) / 5.0f) : s;
-            nextUpdate();
-        }
-        @s = Noises::file("fart_long"); @farts[6] = s is null ? Noises::fart(42, 1.6f, 0.3f, 0.6f) : s; nextUpdate();
-        for (int i = 0; i < 3; i++) { @s = Noises::file("splat" + (i + 1)); @splats[i] = s is null ? Noises::splat(float(i) * 0.5f) : s; nextUpdate(); }
-        array<float> voices = { 620, 760, 540 };
-        for (int i = 0; i < 3; i++) { @s = Noises::file("eww" + (i + 1)); @ewws[i] = s is null ? Noises::eww(voices[i]) : s; nextUpdate(); }
-        @s = Noises::file("thud_roll"); @rollThud = s is null ? Noises::thud(900, 0) : s; nextUpdate();
-        @s = Noises::file("thud_card"); @cardThud = s is null ? Noises::thud(2600, 1) : s; nextUpdate();
+        // The sounds made ahead of time, in shared/sounds.
+        @twang = Noises::file("twang");
+        @creak = Noises::file("creak");
+        for (int i = 0; i < 6; i++) @farts[i] = Noises::file("fart" + (i + 1));
+        @farts[6] = Noises::file("fart_long");
+        for (int i = 0; i < 3; i++) { @splats[i] = Noises::file("splat" + (i + 1)); @ewws[i] = Noises::file("eww" + (i + 1)); }
+        @rollThud = Noises::file("thud_roll");
+        @cardThud = Noises::file("thud_card");
         @hardThud = Noises::file("thud_hard");
         @glassThud = Noises::file("thud_glass");
         @squeak = Noises::file("thud_squeak");
         @shatter = Noises::file("shatter");
-        @flushing = Noises::flushed(); nextUpdate();
+        @flushing = Noises::file("flush");
+        @pop = Noises::file("pop");
+        nextUpdate();
         array<float> cheer = { 523, 659, 784, 1047, 784, 1047 };
         array<float> sad = { 392, 370, 349, 330 };
-        array<float> blip = { 900, 1500 };
         @win = Noises::tune(cheer, 0.11f, 0.5f);
         @lose = Noises::tune(sad, 0.4f, 1.1f, 0.3f);
-        @s = Noises::file("pop"); @pop = s is null ? Noises::tune(blip, 0.04f, 0.06f, 0.25f) : s; nextUpdate();
+        nextUpdate();
         array<float> up = { 523, 659, 784, 1047, 1319 }, click = { 1800 }, thump = { 120, 90 };
         @combo = Noises::tune(up, 0.05f, 0.2f, 0.25f); nextUpdate();
         @tick = Noises::tune(click, 0.02f, 0.02f, 0.5f); nextUpdate();
         @slam = Noises::tune(thump, 0.04f, 0.12f, 0.5f); nextUpdate();
-        @swarm.hum = Noises::fly();
+        @swarm.hum = Noises::file("buzz");
     }
 
     // ---------------------------------------------------------------- building a level
@@ -1267,9 +1260,9 @@ class AngryTurds : Screen, Props, Tricks, Squad
         int k = Stuffs::thud(s);
         if (k == 0) rollThud.play(loud, 0, random(0.85f, 1.2f));
         else if (k == 1) cardThud.play(loud, 0, random(0.85f, 1.2f));
-        else if (k == 2) { if (hardThud !is null) hardThud.play(loud, 0, random(0.85f, 1.15f)); else rollThud.play(loud, 0, random(0.5f, 0.65f)); }
-        else if (k == 3) { if (glassThud !is null) glassThud.play(loud * 0.8f, 0, random(0.9f, 1.15f)); else cardThud.play(loud, 0, random(1.7f, 2.0f)); }
-        else { if (squeak !is null) squeak.play(loud * 0.7f, 0, random(0.9f, 1.15f)); else pop.play(loud * 0.6f, 0, random(1.5f, 1.8f)); }
+        else if (k == 2) hardThud.play(loud, 0, random(0.85f, 1.15f));
+        else if (k == 3) glassThud.play(loud * 0.8f, 0, random(0.9f, 1.15f));
+        else squeak.play(loud * 0.7f, 0, random(0.9f, 1.15f));
     }
 
     float lastSplat = 0;
@@ -1506,11 +1499,7 @@ class AngryTurds : Screen, Props, Tricks, Squad
         Scene::burst(Stuffs::dust(b.stuff), middle, 22);
         if (b.golden) Scene::burst("sparkle", middle, 16);
         thud(b.stuff, 1100);
-        if (Stuffs::shatters(b.stuff))
-        {
-            if (shatter !is null) shatter.play(0.6f, 0, random(0.9f, 1.15f));
-            else cardThud.play(0.5f, 0, random(2.1f, 2.4f));
-        }
+        if (Stuffs::shatters(b.stuff)) shatter.play(0.6f, 0, random(0.9f, 1.15f));
         // A bath bomb goes off: next frame, so what it breaks isn't broken while this is still counting.
         if (b.stuff == Bomb) bangs.insertLast(middle);
         // Scraps: a few pieces that tumble and go; shards for what shatters.
